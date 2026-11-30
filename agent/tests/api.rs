@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 use mc_agent::{Config, Running};
 use serde_json::{json, Value};
 
+#[path = "../../core/tests/common/repository.rs"]
+mod repository;
+
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
 struct Test {
@@ -166,7 +169,7 @@ fn the_token_survives_a_restart_and_only_the_user_can_read_it() {
 fn status_describes_the_machine() {
     let test = Test::new();
     let status = test.tool("status", json!({}));
-    assert_eq!(status["version"], mc_core::VERSION);
+    assert_eq!(status["version"], repository::version());
     assert_eq!(status["os"], std::env::consts::OS);
     assert_eq!(status["pid"], std::process::id());
     assert!(status["elevated"].is_boolean());
@@ -572,7 +575,7 @@ fn the_program_prints_its_version_and_token_and_explains_mistakes() {
     let program = env!("CARGO_BIN_EXE_mc-agent");
     let run = |arguments: &[&str]| std::process::Command::new(program).args(arguments).output().unwrap();
     let version = run(&["--version"]);
-    assert_eq!(String::from_utf8_lossy(&version.stdout).trim(), format!("mc-agent {}", mc_core::VERSION));
+    assert_eq!(String::from_utf8_lossy(&version.stdout).trim(), format!("mc-agent {}", repository::version()));
     let home = std::env::temp_dir().join(format!("mc-agent-test-{}-cli", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     let token = run(&["token", "--home", home.to_str().unwrap()]);
