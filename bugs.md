@@ -246,15 +246,15 @@ marked *found in testing*.
   no copy was open to it. It came in through `spake2` 0.4, whose only version with the fixed library is the pre-release
   0.5.0-pre.0, pinned until there is a full one. A test holds the pairing to results recorded with 0.4.0, so copies built before
   still pair with new ones. **Fixed in #53.**
-- [x] 2026-12-01 (Mac, Linux, Windows): **The spec didn't match the program** (*found in testing*) in about fifteen places: commands and tools that aren't built, server-sent events, a broken table, what `status` reports. Corrected. #PR
+- [x] 2026-12-01 (Mac, Linux, Windows): **The spec didn't match the program** (*found in testing*) in about fifteen places: commands and tools that aren't built, server-sent events, a broken table, what `status` reports. Corrected. #54
   - [x] Mac
   - [x] Linux
   - [x] Windows
-- [x] 2026-12-01 (Mac, Linux, Windows): **Tests left their folders behind when they failed** (*found in testing*): the take-over and program tests removed them only after passing. They go either way now. #PR
+- [x] 2026-12-01 (Mac, Linux, Windows): **Tests left their folders behind when they failed** (*found in testing*): the take-over and program tests removed them only after passing. They go either way now. #54
   - [x] Mac
   - [x] Linux
   - [x] Windows
-- [x] 2026-12-01 (Mac, Linux, Windows): **NOTICES and `scripts/mc-exec` had fallen behind** (*found in testing*): two crates' versions, and the fixes for big files and `~`. `scripts/check.sh` now fails when NOTICES isn't Cargo.lock's list. #PR
+- [x] 2026-12-01 (Mac, Linux, Windows): **NOTICES and `scripts/mc-exec` had fallen behind** (*found in testing*): two crates' versions, and the fixes for big files and `~`. `scripts/check.sh` now fails when NOTICES isn't Cargo.lock's list. #54
   - [x] Mac
   - [x] Linux
   - [x] Windows
