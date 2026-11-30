@@ -11,6 +11,8 @@ use spake2::{Ed25519Group, Identity, Password, Spake2};
 
 pub const NONCE: usize = 24;
 pub type SharedKey = [u8; 32];
+/// What both sides of a pairing call it; it goes into the key.
+const IDENTITY: &[u8] = b"master-control pairing 1";
 
 pub fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0u8; N];
@@ -32,7 +34,7 @@ pub struct Pairing(Spake2<Ed25519Group>);
 impl Pairing {
     /// Starts a pairing with the code both sides were given. Returns the message to send to the other side.
     pub fn start(code: &str) -> (Pairing, Vec<u8>) {
-        let (state, message) = Spake2::<Ed25519Group>::start_symmetric(&Password::new(code.trim().as_bytes()), &Identity::new(b"master-control pairing 1"));
+        let (state, message) = Spake2::<Ed25519Group>::start_symmetric(&Password::new(code.trim().as_bytes()), &Identity::new(IDENTITY));
         (Pairing(state), message)
     }
 
@@ -74,6 +76,46 @@ mod tests {
         let (master, worker) = pair("4821 9037", " 4821 9037\n");
         assert_eq!(master, worker);
         assert_ne!(master, pair("4821 9037", "4821 9037").0, "and a new key every time");
+    }
+
+    /// Bytes that are the same every run, as the ones the results below were recorded with.
+    struct Fixed(u8);
+
+    impl spake2::rand_core::TryRng for Fixed {
+        type Error = std::convert::Infallible;
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            let mut bytes = [0; 4];
+            self.try_fill_bytes(&mut bytes)?;
+            Ok(u32::from_le_bytes(bytes))
+        }
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            let mut bytes = [0; 8];
+            self.try_fill_bytes(&mut bytes)?;
+            Ok(u64::from_le_bytes(bytes))
+        }
+        fn try_fill_bytes(&mut self, bytes: &mut [u8]) -> Result<(), Self::Error> {
+            for byte in bytes {
+                *byte = self.0;
+                self.0 = self.0.wrapping_mul(5).wrapping_add(7);
+            }
+            Ok(())
+        }
+    }
+    impl spake2::rand_core::TryCryptoRng for Fixed {}
+
+    /// Recorded with spake2 0.4.0, which copies built before 0.5 pair with: a change here means they can't pair with
+    /// this one.
+    #[test]
+    fn it_pairs_with_the_copies_built_before() {
+        const FIRST: &str = "53a4f360ecde309c7f1c1bef0d59c8a4ef9d2f0b26b7145857ec4f3eb4d0626afd";
+        const SECOND: &str = "5399ce85c9022a2089547f32661984d19b036f5e01afc29b149209d154865215c5";
+        const KEY: &str = "58f3f1682354c3abcd0285d029bbc3da23af12f60274ab56add8a624b3a7c2bf";
+        let start = |seed| Spake2::<Ed25519Group>::start_symmetric_with_rng(&Password::new(b"48219037"), &Identity::new(IDENTITY), Fixed(seed));
+        for (seed, sent, received) in [(1, FIRST, SECOND), (2, SECOND, FIRST)] {
+            let (state, message) = start(seed);
+            assert_eq!(to_hex(&message), sent);
+            assert_eq!(to_hex(&Pairing(state).finish(&from_hex(received).unwrap()).unwrap()), KEY);
+        }
     }
 
     #[test]

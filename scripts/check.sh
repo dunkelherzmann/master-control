@@ -108,8 +108,11 @@ fi
 for machine in $MACHINES; do
     code="$(cat "$LOGS/$machine.status" 2>/dev/null || echo none)"
     passed="$(grep -E 'test result: ok' "$LOGS/$machine.log" | sed -E 's/.* ([0-9]+) passed.*/\1/' | paste -sd+ - | bc 2>/dev/null)"
-    if [ "$code" = 0 ]; then
-        echo "$machine: passed (${passed:-0} tests) at $COMMIT"
+    if [ "$code" = 0 ] && [ "${passed:-0}" -eq 0 ]; then
+        failed=1
+        echo "$machine: FAILED (no test ran) at $COMMIT; see .build/check/$machine.log"
+    elif [ "$code" = 0 ]; then
+        echo "$machine: passed ($passed tests) at $COMMIT"
     else
         failed=1
         echo "$machine: FAILED (exit $code) at $COMMIT; see .build/check/$machine.log"
