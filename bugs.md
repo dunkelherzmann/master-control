@@ -237,7 +237,7 @@ marked *found in testing*.
   `/proc/PID/root/.flatpak-info` (the app and its proxy share it), and role numbers are named from AT-SPI's own
   list (`scripts/gen-atspi-roles.sh`). Checked on the Linux machine with the Herb's Terminal Flatpak: its buttons
   and tabs listed with their roles, three runs out of three.
-- [x] 2026-11-30: **A check with no tests passed** (Mac, Linux, Windows; *found in testing*). `scripts/check.sh` said a machine passed "(0 tests)" when no test ran on it. It now fails and says so. **Fixed in #PR.**
+- [x] 2026-11-30: **A check with no tests passed** (Mac, Linux, Windows; *found in testing*). `scripts/check.sh` said a machine passed "(0 tests)" when no test ran on it. It now fails and says so. **Fixed in #53.**
 - [x] 2026-11-30: **The version tests compared the programs with their own constant** (Mac, Linux, Windows; *found in
   testing*), so a wrong version passed; the version itself was right. They now compare with the one counted from
-  VERSION and git. **Fixed in #PR.**
+  VERSION and git. **Fixed in #53.**
