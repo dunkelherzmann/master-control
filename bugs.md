@@ -241,3 +241,8 @@ marked *found in testing*.
 - [x] 2026-11-30: **The version tests compared the programs with their own constant** (Mac, Linux, Windows; *found in
   testing*), so a wrong version passed; the version itself was right. They now compare with the one counted from
   VERSION and git. **Fixed in #53.**
+- [x] 2026-12-01: **`curve25519-dalek` 4.1.3 has a vulnerability, RUSTSEC-2026-0620** (Mac, Linux, Windows; *found in
+  testing*, by `cargo audit`). A calculation bug in its AVX-512 code, which only nightly builds use: ours are stable, so
+  no copy was open to it. It came in through `spake2` 0.4, whose only version with the fixed library is the pre-release
+  0.5.0-pre.0, pinned until there is a full one. A test holds the pairing to results recorded with 0.4.0, so copies built before
+  still pair with new ones. **Fixed in #53.**
