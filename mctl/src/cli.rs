@@ -117,6 +117,7 @@ pub fn run(arguments: Vec<String>) -> ExitCode {
             Ok(())
         }
         ["--version"] => {
+            mc_core::marked_version();
             println!("mctl {}", mc_core::VERSION);
             Ok(())
         }

@@ -5,9 +5,7 @@ The spec is `SPECIFICATION.md`; `bugs.md` and `enhancements.md` are the trackers
 the reference study is in `.investigation/` (untracked). The repo is public on GitHub
 (`dunkelherzmann/master-control`, since 2026-11-12): nothing private goes into tracked files (no machine names,
 LAN addresses, local paths or pictures of real desktops; other names for the machines go in the
-untracked `scripts/hosts.env`). The public history starts at 0.2; what came before is in the local branch
-`local-history-do-not-push`, which holds private pictures and names: push `main` by name, never `--all` or
-`--mirror`.
+untracked `scripts/hosts.env`).
 
 ## What it is
 
@@ -20,12 +18,12 @@ on Linux, Windows and macOS. Rust core; it productises the `master-control` skil
   two tool lists `agent/tests/api.rs` pins.
 - **Layout:** Cargo workspace: `core/` (event store), `agent/` (the `mc-agent` program), `mctl/` (the master),
   `app/` (the `master-control` window, self-drawn until its egui rewrite in `enhancements.md`; icon `design/icon.svg`).
-- **Master and workers** (his design): the master (`mctl`, the Mac) has full control of itself and its workers,
-  so the app never says the master lacks the worker role (his correction, 2026-11-11);
+- **Master and workers** (his design): the master (`mctl`, the Mac) has full control of itself and its workers,;
   a worker (`mc-agent start`, then `mc-agent pair CODE` with the code `mctl pair` shows) is controlled by its
   master only; `cleanup` on either removes everything. The app is one window over these: Master or Worker, then
   Start / Pair / Cleanup.
-- **Observation** is a helper process (`mc-agent observe-run`): ptrace on Linux, ETW on Windows (needs admin);
+- **Observation** is a helper process (`mc-agent observe-run`): ptrace on Linux, ETW on Windows (needs admin), sandbox reports
+  and `eslogger` on macOS;
   its test target is `agent/src/bin/mc-test-target.rs`.
 
 ## Build, test, install
@@ -36,6 +34,9 @@ on Linux, Windows and macOS. Rust core; it productises the `master-control` skil
 - `scripts/mutants.sh` (cargo-mutants on `mc-core`; `-f FILE`, `--all`) before merging a core change; it reports.
 - Linux GUI tests use Xvfb (they set `DISPLAY` and clear `WAYLAND_DISPLAY`, which picks the X11 backend).
   Windows GUI tests need the desktop session, which is where Master Control's `exec` runs them.
+- `scripts/release.sh` builds every system's files from pushed `main` into `dist/release-<version>/`, checks each says
+  that version, and tags locally; it publishes only with `--publish`. `scripts/notices.py` writes NOTICES (check.sh
+  fails when it isn't Cargo.lock's list). GitHub Actions tests every pull request.
 - `macos/scripts/build.sh` makes `dist/Master Control.app`; the Linux file is the static musl build, and the Linux
   worker is that same file (`master-control agent start`); there is no separate Linux `mc-agent` to ship.
 - `scripts/place.sh [mac linux windows]` builds the last commit and installs it on all three (master, apps,
@@ -59,10 +60,7 @@ on Linux, Windows and macOS. Rust core; it productises the `master-control` skil
   only when the permission is missing. `MC_NO_ACTIVATE` did not stop the app's window becoming active.
 - **Trying a launchd agent on the Mac** without raising the firewall prompt: set its listen address to loopback
   with `launchctl setenv` before bootstrap and `unsetenv` after; check `socketfilterfw --getglobalstate` first.
-- **Sources sent to another machine** are unpacked with `tar -m`: with the sender's file dates, cargo there takes a
-  file older than its last build as unchanged and tests the old code (seen 2026-11-28; `check.sh` does it).
-- **Merging and building in one command line:** join the steps with `&&`, never `;` (a refused merge once left
-  the build on the wrong commit). Prove an install by something only the new build has (the version), and build
+- **Prove an install** by something only the new build has (the version), and build
   each program by name: `cargo build -p a --bin a -p b` builds only `a`'s program.
 - **A report or state read straight after an accessibility action can be the old one** (UI Automation's Toggle,
   GTK through AT-SPI): wait for the change, briefly, before answering.
@@ -80,8 +78,8 @@ on Linux, Windows and macOS. Rust core; it productises the `master-control` skil
   as `agent/tests/common` and `api.rs` do): otherwise someone using the machine during the run gets the take-over
   question from the test, and a Cancel fails it (2026-11-27, on Windows).
 - **Tests that run the master's Start or Cleanup must set `MC_AGENTS_HOME`** to a scratch folder: without it
-  they edit the real settings of every AI agent on the machine (`~/.claude.json`, `~/.codex/config.toml`, …). So does
-  `mctl start` by hand: one with only `MC_INSTALL_DIR` set pointed the real agents at a scratch copy (2026-11-11).
+  they edit the real settings of every AI agent on the machine. `scripts/guard-bash.py` blocks a build started by hand
+  without it.
 - **macOS windows:** the window list and the accessibility layer name the same window differently (a browser
   tab playing sound has a mark in one); match them by `_AXUIElementGetWindow` (unpublished but present), then
   title, then place. `AXWindows` lists only the windows on the desktop in view. A system dialog (layer 8, owner
@@ -144,6 +142,5 @@ on Linux, Windows and macOS. Rust core; it productises the `master-control` skil
 - **Tables of platform facts** (syscall numbers) come from the machine's own headers (`scripts/gen-syscalls.sh`).
 - **ETW:** read provider event layouts from the machine (`Get-WinEvent -ListProvider`) before decoding; a
   system-logger-mode session can carry manifest providers and classic kernel flags together.
-- **Test arguments that pack a path with other data** never use a colon as separator (`C:\` splits there).
 - **Porting a tracer feature:** list the reference's behaviours from our source, read the platform's event layouts
   live, and an open-source tool's source for the mechanism.

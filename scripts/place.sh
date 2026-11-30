@@ -52,6 +52,21 @@ restarted() { # machine
     exit 1
 }
 
+# The window is never replaced while it's open. The workers are: their own `start` hands over to the new program.
+open_window() { # machine
+    case "$1" in
+    mac) pgrep -f "^/Applications/Master Control.app/Contents/MacOS/master-control$" >/dev/null ;;
+    linux) mc-exec "$LINUX_HOST" "pgrep -f '[D]esktop/master-control\$' >/dev/null" ;;
+    windows) mc-exec "$WINDOWS_HOST" 'tasklist /FI "IMAGENAME eq Master Control.exe" /NH' | grep -q "Master Control.exe" ;;
+    esac
+}
+for machine in ${*:-mac linux windows}; do
+    if open_window "$machine"; then
+        echo "place.sh: Master Control's window is open on $machine: close it and run this again (nothing was replaced)" >&2
+        exit 1
+    fi
+done
+
 for machine in ${*:-mac linux windows}; do
     case "$machine" in
     mac)

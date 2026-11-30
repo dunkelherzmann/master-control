@@ -131,6 +131,7 @@ pub fn run(arguments: Vec<String>) -> ExitCode {
             done.iter().for_each(|line| println!("{line}"));
         }),
         "--version" | "-V" => {
+            mc_core::marked_version();
             println!("mc-agent {VERSION}");
             Ok(())
         }

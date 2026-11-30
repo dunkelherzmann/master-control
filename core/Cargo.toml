@@ -4,6 +4,8 @@ description = "Master Control: the event shape and the per-session event store"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+# So app/build.rs is told the version (build.rs).
+links = "mc-core"
 
 [dependencies]
 chacha20poly1305 = "0.10"

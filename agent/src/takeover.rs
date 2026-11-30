@@ -707,10 +707,26 @@ mod tests {
         }
     }
 
-    fn scratch(name: &str) -> PathBuf {
+    /// A folder of the test's own, removed when the test ends, passed or failed.
+    struct Scratch(PathBuf);
+
+    impl std::ops::Deref for Scratch {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch(name: &str) -> Scratch {
         let home = std::env::temp_dir().join(format!("mc-take-over-{name}-{}-{}", std::process::id(), now_ms()));
         fs::create_dir_all(&home).unwrap();
-        home
+        Scratch(home)
     }
 
     /// One tool call on the fake, the way `tools::call` runs it, in its own session.
@@ -753,7 +769,6 @@ mod tests {
         hand_back_quiet_telling(&home, Duration::ZERO, || told.set(told.get() + 1));
         assert_eq!(told.get(), 1);
         assert!(!Settings::load(&home).session("one").granted);
-        fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]
@@ -768,7 +783,6 @@ mod tests {
         assert_eq!((seen.asked.borrow().len(), seen.sent.get()), (1, 0));
         assert_eq!(decisions(&home, 5)[0]["answer"], "cancel");
         assert!(seen.asked.borrow()[0].contains("to click"));
-        fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]
@@ -790,7 +804,6 @@ mod tests {
         let session = Settings::load(&home);
         assert!(session.last_action_ms.unwrap() > now_ms() - 5_000);
         assert!(session.session("one").last_action_ms.is_some(), "the earlier clicks were the session's");
-        fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]
@@ -806,13 +819,11 @@ mod tests {
         // Only a session quiet for as long as asked is handed back.
         hand_back_quiet_telling(&home, Duration::from_secs(600), || {});
         assert!(Settings::load(&home).sessions.contains_key("two"));
-        fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]
     fn answers_and_settings_are_kept_on_disk() {
-        let home = std::env::temp_dir().join(format!("mc-take-over-{}-{}", std::process::id(), now_ms()));
-        fs::create_dir_all(&home).unwrap();
+        let home = scratch("disk");
         let mut kept = Settings::load(&home);
         assert_eq!(kept.active_within_s, DEFAULT_ACTIVE_WITHIN_S);
         kept.active_within_s = 30;
@@ -836,6 +847,5 @@ mod tests {
         settings.set_session("two", &Session { granted: true, asked: true, ..Session::default() });
         hand_back(&home, &mut settings, "two", || told = true);
         assert!(told);
-        fs::remove_dir_all(&home).unwrap();
     }
 }

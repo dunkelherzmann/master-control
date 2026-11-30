@@ -90,6 +90,30 @@ impl Drop for Test {
     }
 }
 
+/// A folder of one test's own, removed when the test ends, passed or failed.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let folder = std::env::temp_dir().join(format!("mc-agent-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        Scratch(folder)
+    }
+}
+
+impl std::ops::Deref for Scratch {
+    type Target = std::path::Path;
+    fn deref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// A command that prints `started` and then stays for about a minute.
 fn long_command() -> &'static str {
     if cfg!(windows) {
@@ -522,8 +546,7 @@ fn mcp_over_http_lists_and_calls_the_tools() {
 
 #[test]
 fn mcp_over_stdin_and_stdout_through_the_program_itself() {
-    let home = std::env::temp_dir().join(format!("mc-agent-test-{}-stdio", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
+    let home = Scratch::new("stdio");
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_mc-agent"))
         .args(["mcp", "--home", home.to_str().unwrap()])
         .stdin(std::process::Stdio::piped())
@@ -545,7 +568,6 @@ fn mcp_over_stdin_and_stdout_through_the_program_itself() {
     assert_eq!(answers.len(), 2, "the notification gets no answer");
     assert_eq!(answers[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(answers[1]["result"]["structuredContent"]["stdout"].as_str().unwrap().trim(), "over stdio");
-    std::fs::remove_dir_all(&home).unwrap();
 }
 
 // ------------------------------------------------------------------------------------------------ audit, program
@@ -576,13 +598,11 @@ fn the_program_prints_its_version_and_token_and_explains_mistakes() {
     let run = |arguments: &[&str]| std::process::Command::new(program).args(arguments).output().unwrap();
     let version = run(&["--version"]);
     assert_eq!(String::from_utf8_lossy(&version.stdout).trim(), format!("mc-agent {}", repository::version()));
-    let home = std::env::temp_dir().join(format!("mc-agent-test-{}-cli", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
+    let home = Scratch::new("cli");
     let token = run(&["token", "--home", home.to_str().unwrap()]);
     let token = String::from_utf8_lossy(&token.stdout).trim().to_string();
     assert_eq!(token.len(), 64);
     assert_eq!(std::fs::read_to_string(home.join("token")).unwrap(), token);
-    std::fs::remove_dir_all(&home).unwrap();
     assert!(String::from_utf8_lossy(&run(&[]).stdout).contains("mc-agent serve"));
     for wrong in [&["frobnicate"][..], &["serve", "--port", "abc"], &["serve", "--port"], &["serve", "--nope", "1"]] {
         let output = run(wrong);
@@ -593,8 +613,7 @@ fn the_program_prints_its_version_and_token_and_explains_mistakes() {
 
 #[test]
 fn the_served_program_answers_on_the_port_it_was_given() {
-    let home = std::env::temp_dir().join(format!("mc-agent-test-{}-serve", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
+    let home = Scratch::new("serve");
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_mc-agent"))
         .args(["serve", "--port", &port.to_string(), "--home", home.to_str().unwrap()])
@@ -612,7 +631,6 @@ fn the_served_program_answers_on_the_port_it_was_given() {
     child.wait().unwrap();
     assert_eq!(status, 200);
     assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap()["pid"], child.id());
-    std::fs::remove_dir_all(&home).unwrap();
 }
 
 // ------------------------------------------------------------------------------------------------ desktop
