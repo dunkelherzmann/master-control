@@ -531,7 +531,7 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
 - [ ] 2026-11-28 (Linux): **Suggestion, awaiting his yes: faster Linux screenshots.** GNOME Shell spends about 0.57 s of each one writing a PNG for our extension (measured 2026-11-20). Handing over raw pixels would need a changed extension, which loads at sign-in. From `pending.md`.
   - [ ] Linux
 
-- [ ] 2026-11-28 (Windows): **Windows file properties and About entries.** The version in the Windows program's file properties; an About entry in a window menu on Linux and Windows (there it is the "About" link in the header); a licence line in the About screen (the `LICENSE` file is there since 0.2). From `pending.md`, versioning and About.
+- [ ] 2026-11-28 (Windows): **About entries on Linux and Windows.** An About entry in a window menu on Linux and Windows (there it is the "About" link in the header); a licence line in the About screen (the `LICENSE` file is there since 0.2). From `pending.md`, versioning and About.
   - [ ] Windows
 
 - [ ] 2026-11-28 (Mac, Linux, Windows): **Comparison candidates still open.** Menus of the menu bar aren't in a window's tree; macOS expand untried and only AppKit tried; GTK 4.14 check boxes can't be ticked by element action; the tree doesn't say whether a box is ticked; background input on macOS is limited (see `enhancements.md`, input without the pointer; Windows and Linux don't have it); a published table of which action works on which system and toolkit, proven by small fixture apps (Cua Driver); a zoom action for dense screens, file contents a program wrote (Tracee), per-app permission levels as an optional guard; per-event stacks on macOS (its sources have none) and what stacks cost per event; closing windows, several displays and notifications. From `pending.md`, candidates from the comparison.
@@ -554,12 +554,22 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
   - [x] Linux
   - [x] Windows
 
-- [x] 2026-12-01 (Mac, Linux, Windows): **Fully compliant with the Prime Directive** ("run master control through prime directive to make sure it is fully compliant with our latest revisions and improvements"). What the rewrite doesn't cover: checks on GitHub, `main` protected, `scripts/release.sh` with the version checked in every built file, NOTICES checked, the Windows program's details, installs that wait for a closed window. #54
+- [x] 2026-12-01 (Mac, Linux, Windows): **Up to the Prime Directive, except the window rewrite** (asked: "run master control through prime directive to make sure it is fully compliant with our latest revisions and improvements"). What the rewrite doesn't cover: checks on GitHub, `main` protected, `scripts/release.sh` with the version checked in every built file, NOTICES checked, the Windows program's details, installs that wait for a closed window. #54
   - [x] Mac
   - [x] Linux
   - [x] Windows
 
-- [ ] 2026-12-01 (Mac, Linux, Windows): **What the egui window has to bring** (*found in testing*): mockups approved first with `design/layout.md` and `design/reviews.md`, ☰ Main Menu, Keep on Top, hover texts, light and dark, HELP, backup and restore, `egui_kittest` pictures, a test bridge, and `parity/features.md` with results per platform. Part of the rewrite above.
+- [ ] 2026-12-01 (Mac, Linux, Windows): **What the egui window has to bring** (*found in testing*; the brief for its draft, approved before it's built). It takes in the entries "Move to one shared Rust core", "The platform rules", "Local crash reports", "the name", the Mac's colours, the typed address, the console flash and the clicking test.
+  - Drafts: the Drafter's survey and `design/references.md`; one SVG per screen and state (Choose, Master, Worker, both Pair screens, running, the Cleanup question, errors, About); `design/layout.md` (the way back for each action, per-system words, what's remembered, what closing does, a place for every `mctl`, `mc-agent` and MCP command); `design/reviews.md`.
+  - Window: only the name in the title bar, distinct in light mode; ☰ at the header's right end with Quit or Exit last, Keep on Top just left of it; light and dark in each system's own colours; hover texts, accessible names, menu shortcuts; HELP; backup and restore; small icon drawings.
+  - Stays: the identity line, live Status and its light, recent calls, Cancel as Cleanup's safe choice.
+  - Proof: `egui_kittest` pictures, a test bridge, `parity/features.md` with results per system.
   - [ ] Mac
   - [ ] Linux
+  - [ ] Windows
+
+- [x] 2026-12-01 (Windows): **The Windows program's file properties** (split from the About entry of 2026-11-28): product, company, copyright and version, from `app/build.rs`. #55
+  - [x] Windows
+
+- [ ] 2026-12-01 (Windows): **An icon for the Windows program's file** (*found in testing*). It needs a simpler drawing at 16, 24 and 32 px (`design/icon-small.svg`), drafted and approved before it ships: the full icon shrunk is a smear there (Designer, 2026-12-01).
   - [ ] Windows

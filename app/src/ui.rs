@@ -147,6 +147,8 @@ pub struct App {
     pub public_networks: bool,
     status: Status,
     identity: (String, String),
+    /// The version shown: this build's.
+    version: String,
     drawn_log: usize,
     ticks: u32,
     /// The screen About was opened from, to go back to.
@@ -192,13 +194,18 @@ impl App {
             code: String::new(),
             public_networks: false,
             status: Status::default(),
-            identity,
+            version: mc_core::VERSION.to_string(), identity,
             drawn_log: 0,
             ticks: 0,
             before_about: Screen::Choose,
             live,
             drawn_live: Live::default(),
         }
+    }
+
+    /// A stand-in version, for pictures that are kept: a real one would be out of date with the next commit.
+    pub fn set_version(&mut self, version: &str) {
+        self.version = version.to_string();
     }
 
     /// Shows another machine's name and details than this one's: pictures of the screens are kept with the project,
@@ -469,7 +476,7 @@ impl App {
             canvas.picture(icon, middle - self.u(64), self.u(96), self.u(128));
         }
         canvas.centred(&self.bold, middle, self.u(276), 25.0 * s, TEXT, "Master Control");
-        canvas.centred(&self.regular, middle, self.u(306), 13.5 * s, SOFT, &format!("Version {0} ({0})", mc_core::VERSION));
+        canvas.centred(&self.regular, middle, self.u(306), 13.5 * s, SOFT, &format!("Version {0} ({0})", self.version));
         canvas.centred(&self.regular, middle, self.u(356), 15.0 * s, TEXT, mc_core::DESCRIPTION);
         canvas.centred(&self.regular, middle, self.u(410), 13.5 * s, SOFT, &format!("By {}", mc_core::AUTHOR));
         let width = Canvas::text_width(&self.regular, 13.5 * s, mc_core::PROJECT);
@@ -500,7 +507,7 @@ impl App {
             canvas.picture(icon, self.u(margin - 4), self.u(22), self.u(52));
         }
         canvas.text(&self.bold, self.u(margin + 60), self.u(48), 21.0 * s, TEXT, "Master Control");
-        let end = canvas.text(&self.regular, self.u(margin + 60), self.u(67), 12.5 * s, FAINT, &format!("Version {}  ·  ", mc_core::VERSION));
+        let end = canvas.text(&self.regular, self.u(margin + 60), self.u(67), 12.5 * s, FAINT, &format!("Version {}  ·  ", self.version));
         let about = Rect { x: end - self.u(4), y: self.u(53), w: Canvas::text_width(&self.regular, 12.5 * s, "About") + self.u(8), h: self.u(20) };
         canvas.text(&self.regular, end, self.u(67), 12.5 * s, if self.hovered(about) { BLUE_HOVER } else { BLUE }, "About");
         self.pressable(about, Action::About);
