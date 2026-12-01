@@ -196,10 +196,10 @@ marked *found in testing*.
   now releases its target through a go-file once the session is in place, as the Windows one does, instead of a
   2.5 s idle. Neither test failed in three whole runs under CPU load (before that change or after), so this stays
   open until a failure is seen with its message.
-  2026-12-01: seen with its message, with a third test (`a_program_with_a_sandbox_of_its_own_…`): "needs admin rights
-  (sudo without a password)", and the fallback to sandbox reports. So for a moment the check `sudo -n true`
-  (`observe/mac.rs`) answered no, in a run beside other work; sixty at once didn't repeat it. The check is the suspect,
-  not the timing.
+  2026-12-01: seen twice, with a third test (`a_program_with_a_sandbox_of_its_own_…`): "needs admin rights (sudo without
+  a password)", and the fallback to sandbox reports. The message doesn't prove that: `observe/mac.rs` says it whenever
+  `eslogger` gives no events, and the real error goes only to the session's `observe-run` log, which the test deletes.
+  Next: put that error in the answer, so the next failure names its cause.
 
 - [x] 2026-11-27: **`click` and `key` with a window answer `focus_refused` for an app that is in front** (macOS;
   *found in testing*). Testing Herb's DM, `click` with `element`/`window` and `key` with `window` were refused for
