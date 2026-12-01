@@ -47,4 +47,4 @@ jobs:
           --skip a_program_with_a_sandbox_of_its_own_is_watched_from_outside
       - run: python3 scripts/guard-bash.py --test
       - if: runner.os == 'macOS'
-        run: python3 scripts/notices.py --check
+        run: python3 scripts/notices.py --check && scripts/place-test.sh

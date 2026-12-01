@@ -196,6 +196,10 @@ marked *found in testing*.
   now releases its target through a go-file once the session is in place, as the Windows one does, instead of a
   2.5 s idle. Neither test failed in three whole runs under CPU load (before that change or after), so this stays
   open until a failure is seen with its message.
+  2026-12-01: seen with its message, with a third test (`a_program_with_a_sandbox_of_its_own_…`): "needs admin rights
+  (sudo without a password)", and the fallback to sandbox reports. So for a moment the check `sudo -n true`
+  (`observe/mac.rs`) answered no, in a run beside other work; sixty at once didn't repeat it. The check is the suspect,
+  not the timing.
 
 - [x] 2026-11-27: **`click` and `key` with a window answer `focus_refused` for an app that is in front** (macOS;
   *found in testing*). Testing Herb's DM, `click` with `element`/`window` and `key` with `window` were refused for
@@ -271,3 +275,10 @@ marked *found in testing*.
   - [x] Windows
 - [x] **A click by id on Linux may skip the take-over question** (*found in testing* 2026-12-01, by the Reviewer's trial; read in the code, not yet reproduced). Linux. `click_without_pointer` in `agent/src/takeover.rs` doesn't ask before the GTK 4 path presses Tab. Closed, not a bug: `bring_forward` always asks first, and on GNOME a saved Cancel refused it in 3 of 3 runs (X11 and the live question not run). #57
   - [x] Linux
+- [x] 2026-12-01 (Mac, Linux, Windows): **Running `place.sh` twice lost the way back** (*found in testing*, by the Sage and the Adversary), and a failed build could still be copied. Rewritten: it builds and checks first, never keeps the version being placed, replaces the app only once the worker answered, and undoes a replacement that hangs. `scripts/place-test.sh` runs it from start to finish on stand-in machines (39 cases; Windows' own commands only in its drill). #58
+  - [x] Mac
+  - [x] Linux
+  - [x] Windows
+- [ ] 2026-12-01 (Linux, Windows): **Rare endings of an install** (*found in testing*, by the Reviewer, none loses a machine): placing a newer commit within three minutes of an interrupted run overwrites what is kept; a rerun just as the three minutes end can report an install that is being undone; on Linux the unit can end while the new program is still setting up the GNOME extension; on Windows a replacement that hangs is left running.
+  - [ ] Linux
+  - [ ] Windows

@@ -559,7 +559,7 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
   - [x] Linux
   - [x] Windows
 
-- [ ] 2026-12-01 (Mac, Linux, Windows): **What the egui window has to bring** (*found in testing*; the brief for its draft, approved before it's built). It takes in the entries "Move to one shared Rust core", "The platform rules", "Local crash reports", "the name", the Mac's colours, the typed address, the console flash and the clicking test.
+- [ ] 2026-12-01 (Mac, Linux, Windows): **What the egui window has to bring** (*found in testing*; the brief for its draft, approved before it's built). It takes in the entries "Move to one shared Rust core", "The platform rules", "Local crash reports", "the name", "macOS: check the window's colours on the screen itself", "The worker's Pair by a typed address", "A console window flashes" and "An automated test that clicks the real window".
   - Drafts: the Drafter's survey and `design/references.md`; one SVG per screen and state (Choose, Master, Worker, both Pair screens, running, the Cleanup question, errors, About); `design/layout.md` (the way back for each action, per-system words, what's remembered, what closing does, a place for every `mctl`, `mc-agent` and MCP command); `design/reviews.md`.
   - Window: only the name in the title bar, distinct in light mode; ☰ at the header's right end with Quit or Exit last, Keep on Top just left of it; light and dark in each system's own colours; hover texts, accessible names, menu shortcuts; HELP; backup and restore; small icon drawings.
   - Stays: the identity line, live Status and its light, recent calls, Cancel as Cleanup's safe choice.
@@ -568,7 +568,7 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
   - [ ] Linux
   - [ ] Windows
 
-- [x] 2026-12-01 (Windows): **The Windows program's file properties** (split from the About entry of 2026-11-28): product, company, copyright and version, from `app/build.rs`. #55
+- [x] 2026-12-01 (Windows): **The Windows program's file properties** (split from the About entry of 2026-11-28): product, company, copyright and version, from `app/build.rs`. #54
   - [x] Windows
 
 - [ ] 2026-12-01 (Windows): **An icon for the Windows program's file** (*found in testing*). It needs a simpler drawing at 16, 24 and 32 px (`design/icon-small.svg`), drafted and approved before it ships: the full icon shrunk is a smear there (Designer, 2026-12-01).
