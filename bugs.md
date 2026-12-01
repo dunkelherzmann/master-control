@@ -269,7 +269,7 @@ marked *found in testing*.
   - [x] Mac
   - [x] Linux
   - [x] Windows
-- [x] 2026-12-01 (Mac, Linux, Windows): **Running `place.sh` twice lost the way back** (*found in testing*, by the Sage and the Adversary), and a failed build could still be copied. Rewritten: it builds and checks first, never keeps the version being placed, replaces the app only once the worker answered, and undoes a replacement that hangs. `scripts/place-test.sh` tries every ending. #PR
+- [x] 2026-12-01 (Mac, Linux, Windows): **Running `place.sh` twice lost the way back** (*found in testing*, by the Sage and the Adversary), and a failed build could still be copied. Rewritten: it builds and checks first, never keeps the version being placed, replaces the app only once the worker answered, and undoes a replacement that hangs. `scripts/place-test.sh` tries every ending. #58
   - [x] Mac
   - [x] Linux
   - [x] Windows
