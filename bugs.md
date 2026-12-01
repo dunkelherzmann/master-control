@@ -269,5 +269,5 @@ marked *found in testing*.
   - [x] Mac
   - [x] Linux
   - [x] Windows
-- [x] **A click by id on Linux may skip the take-over question** (*found in testing* 2026-12-01, by the Reviewer's trial; read in the code, not yet reproduced). Linux. `click_without_pointer` in `agent/src/takeover.rs` doesn't ask before the GTK 4 path presses Tab. Closed, not a bug: `bring_forward` always asks first, and on GNOME a saved Cancel refused it in 3 of 3 runs (X11 and the live question not run). #PR
+- [x] **A click by id on Linux may skip the take-over question** (*found in testing* 2026-12-01, by the Reviewer's trial; read in the code, not yet reproduced). Linux. `click_without_pointer` in `agent/src/takeover.rs` doesn't ask before the GTK 4 path presses Tab. Closed, not a bug: `bring_forward` always asks first, and on GNOME a saved Cancel refused it in 3 of 3 runs (X11 and the live question not run). #57
   - [x] Linux
