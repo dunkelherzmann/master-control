@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the current commit and puts it everywhere Master Control is installed, then proves each copy is the new one
+# Builds the commit of origin/main, checked out here, and puts it everywhere Master Control is installed, then proves each copy is the new one
 # by asking it for its version:
 #   the Mac      the master (~/.local/opt/master-control/mctl) and /Applications/Master Control.app
 #   Linux        the worker (service master-control) and the app on the desktop: the same static program
@@ -20,7 +20,7 @@
 #     through that very worker. It puts the kept worker back by itself after three minutes unless `confirmed` is
 #     written, through the new worker, once it answers with the new version. It is only started when the worker
 #     doesn't already have that version, so an old answer can't be taken for the new one's; one that has it (a run that
-#     was interrupted) is confirmed, so a wait still under way doesn't undo it.
+#     was interrupted) is confirmed, so a wait still under way doesn't undo it, if its program is the very one built.
 #   - The window's check and the copy of the app are one command: a window opened meanwhile is never replaced.
 set -eu
 MODE=place
@@ -64,7 +64,7 @@ kept() { # machine: the version of the worker kept there; empty when none is
 # Keeps a worker's installed programs, each one unless it is already the version being placed (a drill keeps both).
 keep() { # machine folder version
     if [ "$1" = linux ]; then
-        on linux "set -e; mkdir -p ~/.cache/$2; for f in ~/.local/bin/mc-agent ~/Desktop/master-control; do if [ \"\$(\$f --version | cut -d' ' -f2)\" != '$3' ]; then cp -p \$f ~/.cache/$2/\${f##*/}.new; mv -f ~/.cache/$2/\${f##*/}.new ~/.cache/$2/\${f##*/}; fi; done"
+        on linux "set -e; mkdir -p ~/.cache/$2; for f in ~/.local/bin/mc-agent ~/Desktop/master-control; do v=\$(\$f --version | cut -d' ' -f2); [ -n \"\$v\" ]; if [ \"\$v\" != '$3' ]; then cp -p \$f ~/.cache/$2/\${f##*/}.new; mv -f ~/.cache/$2/\${f##*/}.new ~/.cache/$2/\${f##*/}; fi; done"
     else
         on windows "powershell -NoProfile -Command \"\$ErrorActionPreference='Stop'; \$d=\$env:LOCALAPPDATA+'\\$2'; New-Item -Force -ItemType Directory \$d | Out-Null; foreach (\$f in (\$env:LOCALAPPDATA+'\\Programs\\Master Control\\mc-agent.exe'),(\$env:USERPROFILE+'\\Desktop\\Master Control.exe')) { \$v=(& \$f --version | Out-String).Trim().Split(' ')[-1]; if (-not \$v) { throw 'no version' }; if (\$v -ne '$3') { \$n=\$d+'\\'+(Split-Path \$f -Leaf); Copy-Item -LiteralPath \$f (\$n+'.new') -Force; Move-Item -LiteralPath (\$n+'.new') \$n -Force } }\""
     fi >/dev/null || die "the old programs on $1 couldn't be kept; nothing was replaced"
@@ -72,6 +72,9 @@ keep() { # machine folder version
 # Starts a command that replaces the worker, outside it and beside the three minutes' wait, so one that hangs is undone
 # too. The worker kept in the folder is put back unless `confirmed` appears in it.
 swap() { # machine folder command
+    if [ "$1" = linux ]; then under_way="$(on linux "systemctl --user list-units --no-legend 'mc-place-*'")" || die "linux didn't answer; nothing was replaced"
+    else under_way="$(on windows 'schtasks /Query /TN mc-place >nul 2>&1 && echo yes || echo.')" || die "windows didn't answer; nothing was replaced"; fi
+    [ -z "$(printf %s "$under_way" | tr -d ' \n')" ] || die "an earlier replacement on $1 is still under way; run this again in three minutes"
     if [ "$1" = linux ]; then
         on linux "rm -f ~/.cache/$2/confirmed; systemd-run --user --collect --quiet --expand-environment=no --unit=mc-place-$(date +%s) sh -c '($3) & n=0; while [ \$n -lt 36 ]; do [ -e \$HOME/.cache/$2/confirmed ] && exit 0; n=\$((n + 1)); sleep 5; done; \$HOME/.cache/$2/mc-agent start --name linux'"
     else
@@ -115,7 +118,7 @@ app_there() { # machine source
 app_put() { # machine source version
     said="$(app_there "$1" "$2" | head -1)" || said=""
     [ "$said" = open ] && die "Master Control's window is open on $1: its worker is $3, its app wasn't replaced. Close it and run this again"
-    [ "${said#* }" = "$3" ] || die "$1's app says \"$said\", not $3"
+    [ -n "$3" ] && [ "${said#* }" = "$3" ] || die "$1's app says \"$said\", not $3"
     echo "  $1's app: $3"
 }
 mac_app() { # source: the window's check and the copy together
@@ -177,6 +180,9 @@ back)
 esac
 
 [ -z "$(git status --porcelain)" ] || { echo "place.sh: there are uncommitted changes; commit first (the other machines get the last commit)" >&2; exit 2; }
+# Only main's commit: the version is a count of commits, so another branch's can have the same number.
+git fetch -q origin main || die "GitHub can't be reached; nothing was replaced"
+[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || die "HEAD isn't origin/main; nothing was replaced"
 echo "placing $VERSION ($COMMIT)"
 for machine in "$@"; do
     case "$machine" in
@@ -185,16 +191,20 @@ for machine in "$@"; do
         macos/scripts/build.sh >/dev/null || die "the build on the Mac failed; nothing was replaced"
         BUILT="$ROOT/dist/Master Control.app"
         [ "$(number target/release/mctl)" = "$VERSION" ] && [ "$(app_number "$BUILT")" = "$VERSION" ] || die "the Mac's build doesn't say it's $VERSION; nothing was replaced"
-        mkdir -p "$KEPT"
+        # What this run finds, to go back to if it fails; then what `--back` goes back to, unless it is this version.
+        FOUND="$KEPT.found"
+        [ -n "$(number "$MASTER")" ] && [ -n "$(app_number "$APP")" ] || die "the Mac's installed copies don't say what they are; nothing was replaced"
+        rm -rf "$FOUND" && mkdir -p "$FOUND" "$KEPT" && cp -p "$MASTER" "$FOUND/mctl" && ditto "$APP" "$FOUND/Master Control.app" || die "the Mac's copies couldn't be kept; nothing was replaced"
         if [ "$(number "$MASTER")" != "$VERSION" ]; then
-            cp -p "$MASTER" "$KEPT/mctl.new" && mv -f "$KEPT/mctl.new" "$KEPT/mctl" || die "the Mac's master couldn't be kept; nothing was replaced"
+            cp -p "$FOUND/mctl" "$KEPT/mctl.new" && mv -f "$KEPT/mctl.new" "$KEPT/mctl" || die "the Mac's master couldn't be kept; nothing was replaced"
         fi
         if [ "$(app_number "$APP")" != "$VERSION" ]; then
-            rm -rf "$KEPT/new.app" && ditto "$APP" "$KEPT/new.app" && rm -rf "$KEPT/Master Control.app" && mv "$KEPT/new.app" "$KEPT/Master Control.app" || die "the Mac's app couldn't be kept; nothing was replaced"
+            rm -rf "$KEPT/new.app" && ditto "$FOUND/Master Control.app" "$KEPT/new.app" && rm -rf "$KEPT/Master Control.app" && mv "$KEPT/new.app" "$KEPT/Master Control.app" || die "the Mac's app couldn't be kept; nothing was replaced"
         fi
-        if mac_app "$BUILT" && mac_master target/release/mctl && [ "$(number "$MASTER")" = "$VERSION" ] && [ "$(app_number "$APP")" = "$VERSION" ]; then :; else
-            if rsync -a --checksum --delete "$KEPT/Master Control.app/" "$APP/" && mac_master "$KEPT/mctl"; then die "the Mac's replacement failed; it was put back as it was"; fi
-            die "the Mac's replacement failed, and it couldn't be put back: run scripts/place.sh --back mac"
+        if mac_app "$BUILT" && mac_master target/release/mctl && [ "$(number "$MASTER")" = "$VERSION" ] && [ "$(app_number "$APP")" = "$VERSION" ]; then rm -rf "$FOUND"; else
+            # mac_app checks the window again: one opened in these seconds isn't replaced.
+            if mac_master "$FOUND/mctl" && { mac_app "$FOUND/Master Control.app" || [ "$(app_number "$APP")" = "$(app_number "$FOUND/Master Control.app")" ]; }; then die "the Mac's replacement failed; it was put back as it was"; fi
+            die "the Mac's replacement failed, and it couldn't be put back; what was there is in $FOUND"
         fi
         echo "  the Mac's master and app: $VERSION"
         ;;
@@ -207,6 +217,7 @@ for machine in "$@"; do
         now="$(running linux)"
         [ -n "$now" ] || die "linux doesn't answer; nothing was replaced"
         if [ "$now" = "$VERSION" ]; then
+            on linux "cmp -s ~/.local/bin/mc-agent $NEW" || die "linux's worker says it's $VERSION but isn't this build; nothing was replaced"
             settled linux mc-previous "$VERSION"
         else
             keep linux mc-previous "$VERSION"
@@ -231,6 +242,7 @@ for machine in "$@"; do
         now="$(running windows)"
         [ -n "$now" ] || die "windows doesn't answer; nothing was replaced"
         if [ "$now" = "$VERSION" ]; then
+            on windows 'fc /b "%LOCALAPPDATA%\Programs\Master Control\mc-agent.exe" "%LOCALAPPDATA%\mc-check-target\release\mc-agent.exe" >nul' || die "windows's worker says it's $VERSION but isn't this build; nothing was replaced"
             settled windows mc-previous "$VERSION"
         else
             keep windows mc-previous "$VERSION"
