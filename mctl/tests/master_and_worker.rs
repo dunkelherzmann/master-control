@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
 use mc_agent::worker::{find_master, master_name, pair_with_master, WorkerConfig};
 use mc_agent::{Config, Running};
 use mc_core::link;
@@ -258,6 +260,26 @@ fn a_paired_worker_answers_its_master_only() {
     for home in [owner_home, stranger_home] {
         let _ = std::fs::remove_dir_all(home);
     }
+}
+
+/// A long host name leaves the id whole, its hardware address included, or the worker isn't known again.
+#[test]
+fn a_worker_with_a_long_host_name_is_kept_whole() {
+    let (master, home) = master();
+    let window = window(&master);
+    let address = format!("127.0.0.1:{}", window.port);
+    let id = format!("{}.local|Ubuntu 26.10|0a:39:fe:61:7b:25", "a-long-host-name-".repeat(6));
+    let (pairing, message) = link::Pairing::start(&window.code());
+    let (status, answer) = raw_post(&address, "/pair", json!({ "message": BASE64.encode(message), "id": id }).to_string().as_bytes());
+    assert_eq!(status, 200);
+    let answer: Value = serde_json::from_slice(&answer).unwrap();
+    let key = pairing.finish(&BASE64.decode(answer["message"].as_str().unwrap()).unwrap()).unwrap();
+    let proof = json!({ "id": id, "name": "far", "port": 1 }).to_string();
+    let (status, _) = raw_post(&address, "/confirm", &link::seal(&key, b"mc1 pair", proof.as_bytes()));
+    assert_eq!(status, 200);
+    assert_eq!(window.paired().pop().unwrap().id, id);
+    window.close();
+    let _ = std::fs::remove_dir_all(home);
 }
 
 #[test]

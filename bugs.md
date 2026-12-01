@@ -261,3 +261,7 @@ marked *found in testing*.
 - [ ] 2026-12-01 (Mac, Linux): **Tests that wait a fixed time** (*found in testing*): `listen.rs`, `desktop_x11.rs`, `desktop_gnome.rs` (three), `observe_linux.rs`, `macos_observation.rs`. Some check that nothing happens and need one; the rest should wait for a signal.
   - [ ] Mac
   - [ ] Linux
+- [x] 2026-12-01 (Mac, Linux, Windows): **A worker with a long host name lost its hardware address** (*found in testing*, by the first run on GitHub): pairing kept 64 characters of its id, so it wasn't recognised after a restart or a new address. #54
+  - [x] Mac
+  - [x] Linux
+  - [x] Windows
