@@ -78,9 +78,8 @@ on Linux, Windows and macOS. Rust core; it productises the `master-control` skil
 - **A test agent that sends input must have asking off** (`{"active_within_s":0}` in its home's `take-over.json`,
   as `agent/tests/common` and `api.rs` do): otherwise someone using the machine during the run gets the take-over
   question from the test, and a Cancel fails it (2026-11-27, on Windows).
-- **Tests that run the master's Start or Cleanup must set `MC_AGENTS_HOME`** to a scratch folder: without it
-  they edit the real settings of every AI agent on the machine. `scripts/guard-bash.py` blocks a build started by hand
-  without it.
+- **Tests that run the master's Start or Cleanup must set `MC_AGENTS_HOME`** (a scratch folder) and `MC_NO_SYSTEM_SETUP`: without
+  them they edit every AI agent's real settings and the machine's rules (`scripts/guard-bash.py` blocks it by hand).
 - **macOS windows:** the window list and the accessibility layer name the same window differently (a browser
   tab playing sound has a mark in one); match them by `_AXUIElementGetWindow` (unpublished but present), then
   title, then place. `AXWindows` lists only the windows on the desktop in view. A system dialog (layer 8, owner

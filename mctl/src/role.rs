@@ -59,7 +59,7 @@ pub fn firewall_commands(allow: bool, any_network: bool) -> Vec<Vec<String>> {
 }
 
 fn firewall(allow: bool, any_network: bool) -> Vec<String> {
-    if !cfg!(windows) {
+    if !cfg!(windows) || mc_agent::install::leaves_system_alone() {
         return Vec::new();
     }
     let mut worked = true;

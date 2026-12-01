@@ -196,10 +196,10 @@ marked *found in testing*.
   now releases its target through a go-file once the session is in place, as the Windows one does, instead of a
   2.5 s idle. Neither test failed in three whole runs under CPU load (before that change or after), so this stays
   open until a failure is seen with its message.
-  2026-12-01: seen with its message, with a third test (`a_program_with_a_sandbox_of_its_own_…`): "needs admin rights
-  (sudo without a password)", and the fallback to sandbox reports. So for a moment the check `sudo -n true`
-  (`observe/mac.rs`) answered no, in a run beside other work; sixty at once didn't repeat it. The check is the suspect,
-  not the timing.
+  2026-12-01: seen twice, with a third test (`a_program_with_a_sandbox_of_its_own_…`): "needs admin rights (sudo without
+  a password)", and the fallback to sandbox reports. The message doesn't prove that: `observe/mac.rs` says it whenever
+  `eslogger` gives no events, and the real error goes only to the session's `observe-run` log, which the test deletes.
+  Next: put that error in the answer, so the next failure names its cause.
 
 - [x] 2026-11-27: **`click` and `key` with a window answer `focus_refused` for an app that is in front** (macOS;
   *found in testing*). Testing Herb's DM, `click` with `element`/`window` and `key` with `window` were refused for
@@ -282,5 +282,6 @@ marked *found in testing*.
 - [ ] 2026-12-01 (Linux, Windows): **Rare endings of an install** (*found in testing*, by the Reviewer, none loses a machine): placing a newer commit within three minutes of an interrupted run overwrites what is kept; a rerun just as the three minutes end can report an install that is being undone; on Linux the unit can end while the new program is still setting up the GNOME extension; on Windows a replacement that hangs is left running.
   - [ ] Linux
   - [ ] Windows
-- [ ] 2026-12-01 (Linux): **The test run deletes the machine's real polkit rule** (*found in testing*, after the install of 0.2.154). `mctl/tests/master_and_worker.rs` runs a cleanup that does `sudo rm -f /etc/polkit-1/rules.d/49-master-control.rules` on the machine itself (seen in its journal at every `check.sh` since 2026-11-30), so `dialogs_without_password` turns false until the next `start`. A test must never touch the real rules: give the paths a stand-in folder in tests, and check nothing of the machine changed.
-  - [ ] Linux
+- [x] 2026-12-01 (Linux, Windows): **The test run deletes the machine's real polkit rule** (*found in testing*, after the install of 0.2.154), and on Windows changed its firewall. Cleanup didn't obey `MC_NO_SYSTEM_SETUP`, as Start does, so the tests deleted Linux's polkit rule (seen in its journal at every `check.sh` since 2026-11-30), and on Windows they added and removed the pairing firewall rule. Both obey it now; tests with stand-ins for `sudo`, and the firewall read before and after, hold it. #60
+  - [x] Linux
+  - [x] Windows
