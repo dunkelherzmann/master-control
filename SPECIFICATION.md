@@ -304,7 +304,7 @@ Windows a guard can be a registry key (`HKCU\Software\App`); names there match w
   they pair; the worker's asks for the eight digits. Cleanup asks first, with Cancel as the safe choice. The
   window is drawn by the program itself (its own shapes, the app's icon, and a built-in font, Noto Sans), so it
   is the same on every system and needs no toolkit. It is drawn at the display's own zoom, so it is sharp on
-  dense screens, and carries the icon in the title bar and the task switcher. On macOS it is one AppKit window in
+  dense screens, and carries the icon in the title bar and the task switcher. The Windows program's file details give its name, maker and version. On macOS it is one AppKit window in
   `Master Control.app` (`macos/scripts/build.sh` builds and signs it), with only the app's own menu in the menu bar: plain X11 on Linux, one Win32 window on Windows. The same program is the
   worker and the master's command line when it is installed under those names (`mc-agent`, `mctl`), or started
   with `agent` or `master` as its first word. On Windows it asks for admin rights when it opens.
