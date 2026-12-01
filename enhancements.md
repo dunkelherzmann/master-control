@@ -568,7 +568,7 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
   - [ ] Linux
   - [ ] Windows
 
-- [x] 2026-12-01 (Windows): **The Windows program's file properties** (split from the About entry of 2026-11-28): product, company, copyright and version, from `app/build.rs`. #PR
+- [x] 2026-12-01 (Windows): **The Windows program's file properties** (split from the About entry of 2026-11-28): product, company, copyright and version, from `app/build.rs`. #55
   - [x] Windows
 
 - [ ] 2026-12-01 (Windows): **An icon for the Windows program's file** (*found in testing*). It needs a simpler drawing at 16, 24 and 32 px (`design/icon-small.svg`), drafted and approved before it ships: the full icon shrunk is a smear there (Designer, 2026-12-01).
