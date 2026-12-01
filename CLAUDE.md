@@ -18,7 +18,7 @@ on Linux, Windows and macOS. Rust core; it productises the `master-control` skil
   two tool lists `agent/tests/api.rs` pins.
 - **Layout:** Cargo workspace: `core/` (event store), `agent/` (the `mc-agent` program), `mctl/` (the master),
   `app/` (the `master-control` window, self-drawn until its egui rewrite in `enhancements.md`; icon `design/icon.svg`).
-- **Master and workers** (his design): the master (`mctl`, the Mac) has full control of itself and its workers,;
+- **Master and workers** (his design): the master (`mctl`, the Mac) has full control of itself and its workers;
   a worker (`mc-agent start`, then `mc-agent pair CODE` with the code `mctl pair` shows) is controlled by its
   master only; `cleanup` on either removes everything. The app is one window over these: Master or Worker, then
   Start / Pair / Cleanup.

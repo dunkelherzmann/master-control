@@ -53,16 +53,17 @@ restarted() { # machine
 }
 
 # The window is never replaced while it's open. The workers are: their own `start` hands over to the new program.
-open_window() { # machine
+# A machine that doesn't say its window is closed counts as open.
+window() { # machine
     case "$1" in
-    mac) pgrep -f "^/Applications/Master Control.app/Contents/MacOS/master-control$" >/dev/null ;;
-    linux) mc-exec "$LINUX_HOST" "pgrep -f '[D]esktop/master-control\$' >/dev/null" ;;
-    windows) mc-exec "$WINDOWS_HOST" 'tasklist /FI "IMAGENAME eq Master Control.exe" /NH' | grep -q "Master Control.exe" ;;
+    mac) if pgrep -f "^/Applications/Master Control.app/Contents/MacOS/master-control$" >/dev/null; then echo open; else echo closed; fi ;;
+    linux) mc-exec "$LINUX_HOST" "if pgrep -f '[D]esktop/master-control\$' >/dev/null; then echo open; else echo closed; fi" ;;
+    windows) mc-exec "$WINDOWS_HOST" 'tasklist /FI "IMAGENAME eq Master Control.exe" /NH | find "Master Control.exe" >nul && echo open || echo closed' | tr -d '\r ' ;;
     esac
 }
 for machine in ${*:-mac linux windows}; do
-    if open_window "$machine"; then
-        echo "place.sh: Master Control's window is open on $machine: close it and run this again (nothing was replaced)" >&2
+    if [ "$(window "$machine")" != closed ]; then
+        echo "place.sh: Master Control's window is open on $machine, or it doesn't answer: nothing was replaced" >&2
         exit 1
     fi
 done
@@ -82,7 +83,7 @@ for machine in ${*:-mac linux windows}; do
     linux)
         git archive HEAD >"$TAR"
         mc-exec "$LINUX_HOST" --put "$TAR" "/tmp/$DIR.tar"
-        mc-exec "$LINUX_HOST" --timeout 1800 "set -e; rm -rf /tmp/$DIR; mkdir -p /tmp/$DIR; tar -x -C /tmp/$DIR -f /tmp/$DIR.tar; rm -f /tmp/$DIR.tar; cd /tmp/$DIR
+        mc-exec "$LINUX_HOST" --timeout 1800 "set -e; rm -rf /tmp/$DIR; mkdir -p /tmp/$DIR; tar -m -x -C /tmp/$DIR -f /tmp/$DIR.tar; rm -f /tmp/$DIR.tar; cd /tmp/$DIR
             export PATH=\$HOME/.cargo/bin:\$PATH CARGO_TARGET_DIR=\$HOME/.cache/mc-check-target MC_VERSION=$VERSION
             cargo build --release -p master-control --target x86_64-unknown-linux-musl 2>&1 | tail -1
             cp \$CARGO_TARGET_DIR/x86_64-unknown-linux-musl/release/master-control ~/Desktop/master-control.new
@@ -98,7 +99,7 @@ for machine in ${*:-mac linux windows}; do
         [ -n "$WTEMP" ] || { echo "place.sh: $WINDOWS_HOST didn't answer" >&2; exit 1; }
         git archive HEAD >"$TAR"
         mc-exec "$WINDOWS_HOST" --put "$TAR" "$WTEMP\\$DIR.tar"
-        mc-exec "$WINDOWS_HOST" "(if exist %TEMP%\\$DIR rmdir /s /q %TEMP%\\$DIR) & mkdir %TEMP%\\$DIR && tar -x -C %TEMP%\\$DIR -f %TEMP%\\$DIR.tar && del /q %TEMP%\\$DIR.tar"
+        mc-exec "$WINDOWS_HOST" "(if exist %TEMP%\\$DIR rmdir /s /q %TEMP%\\$DIR) & mkdir %TEMP%\\$DIR && tar -m -x -C %TEMP%\\$DIR -f %TEMP%\\$DIR.tar && del /q %TEMP%\\$DIR.tar"
         # Each program by name: with --bin for one, cargo builds only that one.
         mc-exec "$WINDOWS_HOST" --timeout 1800 "cd /d %TEMP%\\$DIR && set CARGO_TARGET_DIR=%LOCALAPPDATA%\\mc-check-target&& set MC_VERSION=$VERSION&& cargo build --release -p mc-agent --bin mc-agent 2>&1 && cargo build --release -p master-control 2>&1" | tr -d '\r' | grep -E "Finished|^error" || true
         same "Windows' new worker program" "$(mc-exec "$WINDOWS_HOST" '%LOCALAPPDATA%\mc-check-target\release\mc-agent.exe --version' | tr -d '\r' | cut -d' ' -f2)"
