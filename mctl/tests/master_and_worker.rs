@@ -394,6 +394,86 @@ fn the_masters_mcp_server_offers_every_workers_tools() {
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// Stand-ins for what changes the system as root. They write down what they were asked, and `sudo` shows the rule files
+/// as Start writes them, so a Cleanup that looks would find rules to take out.
+#[cfg(unix)]
+struct RootStandIns(PathBuf);
+
+#[cfg(unix)]
+impl RootStandIns {
+    fn new() -> RootStandIns {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = folder("root-stand-ins");
+        std::fs::create_dir_all(&folder).unwrap();
+        let rule = "// Master Control: written by Master Control's Start, so USER does every admin action without being asked for a password. Its Cleanup takes it out.\npolkit.addRule(function(action, subject) {\n    if (subject.user == \"USER\") {\n        return polkit.Result.YES;\n    }\n});\n";
+        std::fs::write(folder.join("rule"), rule).unwrap();
+        for program in ["sudo", "pkexec"] {
+            let script = format!("#!/bin/sh\ncd '{}'\necho \"{program} $*\" >>asked\n[ \"$2\" != cat ] || sed \"s/USER/$(id -un)/g\" rule\n", folder.display());
+            std::fs::write(folder.join(program), script).unwrap();
+            std::fs::set_permissions(folder.join(program), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        RootStandIns(folder)
+    }
+
+    fn path(&self) -> String {
+        format!("{}:{}", self.0.display(), std::env::var("PATH").unwrap_or_default())
+    }
+
+    /// What was asked of them that could change something: looking is fine.
+    fn changes(&self) -> Vec<String> {
+        let asked = std::fs::read_to_string(self.0.join("asked")).unwrap_or_default();
+        asked.lines().filter(|line| *line != "sudo -n true" && !line.starts_with("sudo -n cat ")).map(str::to_string).collect()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for RootStandIns {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A test's Start and Cleanup never reach the machine's own rules: `MC_NO_SYSTEM_SETUP` holds for both. Cleanup deleted
+/// the Linux machine's real polkit rule at every test run until 2026-12-01.
+#[cfg(unix)]
+#[test]
+fn no_system_setup_leaves_the_system_alone_in_cleanup_too() {
+    let stand_ins = RootStandIns::new();
+    let (home, install, user) = (folder("alone-master"), folder("alone-install"), folder("alone-user"));
+    std::fs::create_dir_all(&user).unwrap();
+    for words in ["start", "cleanup"] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_mctl")).arg(words).env("MC_MASTER_HOME", &home).env("MC_INSTALL_DIR", &install).env("MC_AGENTS_HOME", &user).env("MC_NO_SYSTEM_SETUP", "1").env("PATH", stand_ins.path()).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(stand_ins.changes(), Vec::<String>::new(), "{words} changed the system");
+        if cfg!(target_os = "linux") {
+            assert!(String::from_utf8_lossy(&output.stdout).contains("left the system as it is"), "{words} says so");
+        }
+    }
+    for path in [home, install, user] {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
+/// The same for Windows' firewall: the pairing rule is there after as before.
+#[cfg(windows)]
+#[test]
+fn no_system_setup_leaves_the_firewall_alone() {
+    let rule = || std::process::Command::new("netsh").args(["advfirewall", "firewall", "show", "rule", "name=Master Control pairing", "verbose"]).output().unwrap().status.success();
+    assert!(mctl::role::firewall_commands(false, false)[0].contains(&"name=Master Control pairing".to_string()), "the rule looked for is the one Start adds");
+    let before = rule();
+    let (home, install, user) = (folder("alone-master"), folder("alone-install"), folder("alone-user"));
+    std::fs::create_dir_all(&user).unwrap();
+    for words in ["start", "cleanup"] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_mctl")).arg(words).env("MC_MASTER_HOME", &home).env("MC_INSTALL_DIR", &install).env("MC_AGENTS_HOME", &user).env("MC_NO_SYSTEM_SETUP", "1").output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(rule(), before, "{words} changed the firewall: {}", String::from_utf8_lossy(&output.stdout));
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("firewall rule"), "{words}: {}", String::from_utf8_lossy(&output.stdout));
+    }
+    for path in [home, install, user] {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
 /// Start finds each AI agent by its own settings folder and adds Master Control to that agent's own list of servers,
 /// in that list's own shape; Cleanup takes it out and leaves everything else as it was.
 #[test]

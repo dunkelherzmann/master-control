@@ -353,10 +353,23 @@ pub fn admin_without_password() -> bool {
     crate::platform::elevated() || run("sudo", &["-n", "true"]).is_ok()
 }
 
-/// Takes out the sudo and polkit rules Start wrote (Linux; rules written by hand stay). Says what it did.
+/// Whether Start and Cleanup leave the machine's own rules alone (sudo, polkit, firewall, packages): `MC_NO_SYSTEM_SETUP`,
+/// for tests and for trying a build by hand. What one of them obeys, the other does too.
+pub fn leaves_system_alone() -> bool {
+    std::env::var_os("MC_NO_SYSTEM_SETUP").is_some()
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const LEFT_ALONE: &str = "left the system as it is (MC_NO_SYSTEM_SETUP is set)";
+
+/// Takes out the sudo and polkit rules Start wrote (Linux; rules written by hand stay), unless it is to leave the system
+/// alone. Says what it did.
 pub fn remove_system_setup() -> Vec<String> {
     #[cfg(target_os = "linux")]
     {
+        if leaves_system_alone() {
+            return vec![LEFT_ALONE.into()];
+        }
         let user = crate::platform::user();
         let rules: Vec<(&str, bool)> = [SUDO_RULE, POLKIT_RULE].iter().map(|path| (*path, read_as_root(path).is_some_and(|text| is_ours(&text, &user)))).collect();
         let Some(script) = removal_script(&rules) else { return Vec::new() };
@@ -392,8 +405,8 @@ pub fn system_setup() -> Vec<String> {
     #[cfg(target_os = "linux")]
     {
         use std::io::IsTerminal;
-        if std::env::var_os("MC_NO_SYSTEM_SETUP").is_some() {
-            return vec!["left the system as it is (MC_NO_SYSTEM_SETUP is set)".into()];
+        if leaves_system_alone() {
+            return vec![LEFT_ALONE.into()];
         }
         let mut missing = Vec::new();
         if !on_path("sudo") {

@@ -282,5 +282,6 @@ marked *found in testing*.
 - [ ] 2026-12-01 (Linux, Windows): **Rare endings of an install** (*found in testing*, by the Reviewer, none loses a machine): placing a newer commit within three minutes of an interrupted run overwrites what is kept; a rerun just as the three minutes end can report an install that is being undone; on Linux the unit can end while the new program is still setting up the GNOME extension; on Windows a replacement that hangs is left running.
   - [ ] Linux
   - [ ] Windows
-- [ ] 2026-12-01 (Linux): **The test run deletes the machine's real polkit rule** (*found in testing*, after the install of 0.2.154). `mctl/tests/master_and_worker.rs` runs a cleanup that does `sudo rm -f /etc/polkit-1/rules.d/49-master-control.rules` on the machine itself (seen in its journal at every `check.sh` since 2026-11-30), so `dialogs_without_password` turns false until the next `start`. A test must never touch the real rules: give the paths a stand-in folder in tests, and check nothing of the machine changed.
-  - [ ] Linux
+- [x] 2026-12-01 (Linux, Windows): **The test run changes the machine's real rules** (*found in testing*, after the install of 0.2.154). Cleanup didn't obey `MC_NO_SYSTEM_SETUP`, as Start does, so the tests deleted Linux's polkit rule (seen in its journal at every `check.sh` since 2026-11-30), and on Windows they added and removed the pairing firewall rule. Both obey it now; tests with stand-ins for `sudo`, and the firewall read before and after, hold it. #PR
+  - [x] Linux
+  - [x] Windows

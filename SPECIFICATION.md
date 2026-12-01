@@ -338,7 +338,9 @@ Windows a guard can be a registry key (`HKCU\Software\App`); names there match w
   the master (`mctl start`) the program and the AI agents' access to it.
   Cleanup removes all of it, pairings and recorded data included: a worker's (`mc-agent cleanup`) removes its
   start-up entry, firewall rule and folder; the master's (`mctl cleanup`) first tells every worker to forget it,
-  then removes the agents' access, its folder and its program.
+  then removes the agents' access, its folder and its program. With `MC_NO_SYSTEM_SETUP` set, for tests and for trying
+  a build by hand, Start and the master's Cleanup leave the machine's own rules alone (sudo, polkit, the pairing firewall
+  rule, packages).
 - The agent's own API listens only on loopback (port 47900 unless told otherwise). Every request carries a token
   (`Authorization: Bearer …`) kept in a file only that user can read; `mc-agent token` prints it. Requests that
   come from a web page, or name any host but this machine, are refused.
