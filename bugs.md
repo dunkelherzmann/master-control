@@ -279,3 +279,6 @@ marked *found in testing*.
   - [x] Mac
   - [x] Linux
   - [x] Windows
+- [ ] 2026-12-01 (Linux, Windows): **Rare endings of an install** (*found in testing*, by the Reviewer, none loses a machine): placing a newer commit within three minutes of an interrupted run overwrites what is kept; a rerun just as the three minutes end can report an install that is being undone; on Linux the unit can end while the new program is still setting up the GNOME extension; on Windows a replacement that hangs is left running.
+  - [ ] Linux
+  - [ ] Windows
