@@ -78,7 +78,8 @@ fn handle(state: &Mutex<State>, mut request: Request) {
             if state.hopeful.len() > 64 {
                 state.hopeful.clear();
             }
-            state.hopeful.insert(id.chars().take(64).collect(), key);
+            // A host name can have 253 characters, and the id adds the system and the hardware address.
+            state.hopeful.insert(id.chars().take(512).collect(), key);
             let reply = json!({ "message": BASE64.encode(answer), "name": state.name });
             respond(request, 200, reply.to_string().into_bytes());
         }

@@ -41,6 +41,14 @@ def call(machine, tool, args):
 def put(machine, local, remote):
     data = Path(local).read_bytes()
     windows = (call(machine, "exec", {"command": "ver"}) or {}).get("stdout", "").lower().find("windows") >= 0
+    if remote == "~" or remote.startswith(("~/", "~\\")):
+        # The quoted join below doesn't expand ~ (the file landed in a literal "~" folder of Master Control's
+        # temporary session folder, and the copy still exited 0): use the machine's own home.
+        home = (call(machine, "exec", {"command": "echo %USERPROFILE%" if windows else 'echo "$HOME"'}) or {}).get("stdout", "").strip()
+        if not home:
+            print(f"mc-exec: {machine}: can't find the home folder for {remote}", file=sys.stderr)
+            return 1
+        remote = home + remote[1:]
     if len(data) <= CHUNK:
         return 0 if call(machine, "push", {"path": remote, "content_base64": base64.b64encode(data).decode()}) \
             is not None else 255
@@ -51,9 +59,15 @@ def put(machine, local, remote):
             return 255
         parts.append(part)
     if windows:
-        win = lambda p: p.replace("/", "\\")
-        join = f'copy /b /y {"+".join(chr(34) + win(p) + chr(34) for p in parts)} "{win(remote)}" >nul && del /q ' + \
-            " ".join(chr(34) + win(p) + chr(34) for p in parts)
+        # One PowerShell loop over the pieces: a `copy /b a+b+...` line for a big file passed cmd's 8,191-character
+        # limit and failed (an 80 MB git bundle, 2026-11-29).
+        q = lambda p: "'" + p.replace("/", "\\").replace("'", "''") + "'"
+        # The pieces by wildcard (remote.part00000, ...), in name order, so the line stays short for any size.
+        join = ('powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\'; $r=' + q(remote) + '; '
+                '$ps=@(Get-ChildItem -LiteralPath (Split-Path $r) | Where-Object { $_.Name -like ((Split-Path $r -Leaf) + \'.part?????\') } | Sort-Object Name); '
+                f'if ($ps.Count -ne {len(parts)}) {{ throw \'missing pieces\' }}; $o=[IO.File]::Create($r); '
+                'try { foreach ($p in $ps) { $b=[IO.File]::ReadAllBytes($p.FullName); $o.Write($b,0,$b.Length) } } '
+                'finally { $o.Close() }; $ps | Remove-Item"')
     else:
         join = f'cat {" ".join(chr(39) + p + chr(39) for p in parts)} > \'{remote}\' && rm -f ' + \
             " ".join(chr(39) + p + chr(39) for p in parts)

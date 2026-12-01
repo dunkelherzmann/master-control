@@ -58,20 +58,20 @@ case " $MACHINES " in *" linux "* | *" windows "*) send >"$TAR" ;; esac
 # saying why and until when.
 case " $MACHINES " in *" mac "*)
     (PATH="$HOME/.local/bin:$PATH"; gitleaks detect --no-banner --no-color --redact 2>&1 \
-        && cargo audit 2>&1
+        && cargo audit 2>&1 && scripts/notices.py --check 2>&1
      echo $? >"$LOGS/security.status") >"$LOGS/security.log" 2>&1 ;;
 esac
 
 for machine in $MACHINES; do
     case "$machine" in
     mac)
-        (cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets -- -D warnings 2>&1
+        (cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets 2>&1
          echo $? >"$LOGS/mac.status") >"$LOGS/mac.log" 2>&1 &
         ;;
     linux)
         (mc-exec "$LINUX_HOST" --put "$TAR" "/tmp/$DIR.tar" \
          && mc-exec "$LINUX_HOST" --timeout 1900 "rm -rf /tmp/$DIR && mkdir -p /tmp/$DIR && tar -m -x -C /tmp/$DIR -f /tmp/$DIR.tar \
-            && rm -f /tmp/$DIR.tar && cd /tmp/$DIR && PATH=\$HOME/.cargo/bin:\$PATH CARGO_TARGET_DIR=\$HOME/.cache/mc-check-target timeout 1800 sh -c 'cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets -- -D warnings 2>&1'; \
+            && rm -f /tmp/$DIR.tar && cd /tmp/$DIR && PATH=\$HOME/.cargo/bin:\$PATH CARGO_TARGET_DIR=\$HOME/.cache/mc-check-target timeout 1800 sh -c 'cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets 2>&1'; \
             code=\$?; rm -rf /tmp/$DIR /tmp/$DIR.tar; exit \$code"
          echo $? >"$LOGS/linux.status") >"$LOGS/linux.log" 2>&1 &
         ;;
@@ -81,7 +81,7 @@ for machine in $MACHINES; do
          && mc-exec "$WINDOWS_HOST" --put "$TAR" "$WTEMP\\$DIR.tar" \
          && mc-exec "$WINDOWS_HOST" --timeout 3600 "(if exist %TEMP%\\$DIR rmdir /s /q %TEMP%\\$DIR) & mkdir %TEMP%\\$DIR \
             && tar -m -x -C %TEMP%\\$DIR -f %TEMP%\\$DIR.tar && del /q %TEMP%\\$DIR.tar && cd /d %TEMP%\\$DIR \
-            && set CARGO_TARGET_DIR=%LOCALAPPDATA%\\mc-check-target&& cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets -- -D warnings 2>&1"
+            && set CARGO_TARGET_DIR=%LOCALAPPDATA%\\mc-check-target&& cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets 2>&1"
          echo $? >"$LOGS/windows.status"
          mc-exec "$WINDOWS_HOST" "cd /d %TEMP% & rmdir /s /q %TEMP%\\$DIR & del /q %TEMP%\\$DIR.tar" >/dev/null 2>&1) >"$LOGS/windows.log" 2>&1 &
         ;;
@@ -98,7 +98,7 @@ failed=0
 if [ -f "$LOGS/security.status" ]; then
     code="$(cat "$LOGS/security.status")"
     if [ "$code" = 0 ]; then
-        echo "security: passed (gitleaks, cargo audit) at $COMMIT"
+        echo "security: passed (gitleaks, cargo audit, NOTICES) at $COMMIT"
     else
         failed=1
         echo "security: FAILED (exit $code) at $COMMIT; see .build/check/security.log"

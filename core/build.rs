@@ -30,4 +30,6 @@ fn main() {
         format!("{}.{patch}", base.trim())
     });
     println!("cargo:rustc-env=MC_VERSION={}", version.trim());
+    // For app/build.rs, as DEP_MC_CORE_VERSION.
+    println!("cargo:version={}", version.trim());
 }

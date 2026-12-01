@@ -553,3 +553,13 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
   - [x] Mac
   - [x] Linux
   - [x] Windows
+
+- [x] 2026-12-01 (Mac, Linux, Windows): **Fully compliant with the Prime Directive** ("run master control through prime directive to make sure it is fully compliant with our latest revisions and improvements"). What the rewrite doesn't cover: checks on GitHub, `main` protected, `scripts/release.sh` with the version checked in every built file, NOTICES checked, the Windows program's details, installs that wait for a closed window. #54
+  - [x] Mac
+  - [x] Linux
+  - [x] Windows
+
+- [ ] 2026-12-01 (Mac, Linux, Windows): **What the egui window has to bring** (*found in testing*): mockups approved first with `design/layout.md` and `design/reviews.md`, ☰ Main Menu, Keep on Top, hover texts, light and dark, HELP, backup and restore, `egui_kittest` pictures, a test bridge, and `parity/features.md` with results per platform. Part of the rewrite above.
+  - [ ] Mac
+  - [ ] Linux
+  - [ ] Windows

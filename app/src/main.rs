@@ -253,6 +253,7 @@ fn main() -> ExitCode {
             };
         }
         Some("--version") => {
+            mc_core::marked_version();
             println!("master-control {}", mc_core::VERSION);
             return ExitCode::SUCCESS;
         }

@@ -1,0 +1,50 @@
+# Every pull request and every push to main: build, lint and test on GitHub's Mac, Linux and Windows runners (free for
+# public repositories). scripts/check.sh runs the same on the developer's own machines, with their real desktops.
+name: Build
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      # All history: the version is a count of commits.
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      # What the X11 tests drive: a private X server and real GTK 4 windows.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb xdotool zenity python3-gi gir1.2-gtk-4.0 at-spi2-core dbus-x11
+      - run: cargo clippy --locked --workspace --all-targets
+      - if: runner.os == 'Linux'
+        run: cargo test --locked --workspace --no-fail-fast
+      # Not on GitHub's runners, only on the developer's own machines (scripts/check.sh): Windows Server here has no
+      # sound output and no virtual desktops, and its pointer reports fewer steps of a drag.
+      - if: runner.os == 'Windows'
+        run: >-
+          cargo test --locked --workspace --no-fail-fast --
+          --skip a_tone_played_is_heard_with_its_time_level_and_pitch
+          --skip silence_is_heard_as_nothing_and_waiting_for_a_sound_times_out
+          --skip virtual_desktops_are_created_switched_and_removed_and_the_first_is_shown_again
+          --skip a_drag_presses_travels_and_releases
+      # And this one, which needs the admin rights macOS gives a person's own Mac.
+      - if: runner.os == 'macOS'
+        run: >-
+          cargo test --locked --workspace --no-fail-fast --
+          --skip a_program_with_a_sandbox_of_its_own_is_watched_from_outside
+      - run: python3 scripts/guard-bash.py --test
+      - if: runner.os == 'macOS'
+        run: python3 scripts/notices.py --check

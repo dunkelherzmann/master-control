@@ -94,6 +94,9 @@ cargo build --release -p master-control
 
 The program is `target/release/master-control.exe`. It is a single file; put it wherever you like.
 
+The prebuilt one isn't signed, so SmartScreen stops it once ("Windows protected your PC"): choose **More info**, then
+**Run anyway**. With Smart App Control on, Windows 11 blocks every unsigned program; build it yourself there.
+
 ## Setting it up
 
 1. On the machine your agent runs on, open Master Control, choose **Master** and press **Start**. That installs the
@@ -137,7 +140,7 @@ agent/    what runs on every machine: the tools, desktop control, observation
 mctl/     the master: pairing, the MCP server, the command line
 app/      the window, drawn by the program itself (no GUI toolkit)
 macos/    the Mac app bundle
-scripts/  version, checks on all three systems, install
+scripts/  version, checks on all three systems, install, release
 design/   icon and screens
 ```
 
