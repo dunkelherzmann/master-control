@@ -20,7 +20,8 @@
 #     through that very worker. It puts the kept worker back by itself after three minutes unless `confirmed` is
 #     written, through the new worker, once it answers with the new version. It is only started when the worker
 #     doesn't already have that version, so an old answer can't be taken for the new one's; one that has it (a run that
-#     was interrupted) is confirmed, so a wait still under way doesn't undo it, if its program is the very one built.
+#     was interrupted) is confirmed, so a wait still under way doesn't undo it, if it was this commit
+#     that was being placed (kept beside the old programs: two builds of one commit needn't be the same bytes).
 #   - The window's check and the copy of the app are one command: a window opened meanwhile is never replaced.
 set -eu
 MODE=place
@@ -37,8 +38,8 @@ MASTER="$HOME/.local/opt/master-control/mctl"
 APP="${MC_PLACE_APP:-/Applications/Master Control.app}"  # another place only in scripts/place-test.sh
 KEPT="$HOME/.local/opt/master-control/previous"
 VERSION="$(scripts/version.sh)"
-COMMIT="$(git rev-parse --short HEAD)"
-DIR="mc-place-$COMMIT"
+COMMIT="$(git rev-parse HEAD)"
+DIR="mc-place-$(git rev-parse --short HEAD)"
 TAR="$(mktemp -t mc-place)"
 trap 'rm -f "$TAR"' EXIT
 [ "$#" -gt 0 ] || { [ "$MODE" = drill ] && { echo "place.sh: name the machines to drill (linux, windows)" >&2; exit 2; }; set -- mac linux windows; }
@@ -73,7 +74,7 @@ keep() { # machine folder version
 # too. The worker kept in the folder is put back unless `confirmed` appears in it.
 swap() { # machine folder command
     if [ "$1" = linux ]; then under_way="$(on linux "systemctl --user list-units --no-legend 'mc-place-*'")" || die "linux didn't answer; nothing was replaced"
-    else under_way="$(on windows 'schtasks /Query /TN mc-place >nul 2>&1 && echo yes || echo.')" || die "windows didn't answer; nothing was replaced"; fi
+    else under_way="$(on windows "powershell -NoProfile -Command \"if ((Get-ScheduledTask -TaskName mc-place -ErrorAction SilentlyContinue).State -eq 'Running') { 'yes' }\"")" || die "windows didn't answer; nothing was replaced"; fi
     [ -z "$(printf %s "$under_way" | tr -d ' \n')" ] || die "an earlier replacement on $1 is still under way; run this again in three minutes"
     if [ "$1" = linux ]; then
         on linux "rm -f ~/.cache/$2/confirmed; systemd-run --user --collect --quiet --expand-environment=no --unit=mc-place-$(date +%s) sh -c '($3) & n=0; while [ \$n -lt 36 ]; do [ -e \$HOME/.cache/$2/confirmed ] && exit 0; n=\$((n + 1)); sleep 5; done; \$HOME/.cache/$2/mc-agent start --name linux'"
@@ -203,7 +204,7 @@ for machine in "$@"; do
         fi
         if mac_app "$BUILT" && mac_master target/release/mctl && [ "$(number "$MASTER")" = "$VERSION" ] && [ "$(app_number "$APP")" = "$VERSION" ]; then rm -rf "$FOUND"; else
             # mac_app checks the window again: one opened in these seconds isn't replaced.
-            if mac_master "$FOUND/mctl" && { mac_app "$FOUND/Master Control.app" || [ "$(app_number "$APP")" = "$(app_number "$FOUND/Master Control.app")" ]; }; then die "the Mac's replacement failed; it was put back as it was"; fi
+            if mac_master "$FOUND/mctl" && { (mac_app "$FOUND/Master Control.app") || true; } && diff -rq "$FOUND/Master Control.app" "$APP" >/dev/null && cmp -s "$FOUND/mctl" "$MASTER"; then die "the Mac's replacement failed; it was put back as it was"; fi
             die "the Mac's replacement failed, and it couldn't be put back; what was there is in $FOUND"
         fi
         echo "  the Mac's master and app: $VERSION"
@@ -217,10 +218,11 @@ for machine in "$@"; do
         now="$(running linux)"
         [ -n "$now" ] || die "linux doesn't answer; nothing was replaced"
         if [ "$now" = "$VERSION" ]; then
-            on linux "cmp -s ~/.local/bin/mc-agent $NEW" || die "linux's worker says it's $VERSION but isn't this build; nothing was replaced"
+            [ "$(on linux 'cat ~/.cache/mc-previous/commit 2>/dev/null || true')" = "$COMMIT" ] || die "linux's worker says it's $VERSION but wasn't placed from this commit; nothing was replaced"
             settled linux mc-previous "$VERSION"
         else
             keep linux mc-previous "$VERSION"
+            on linux "echo $COMMIT >~/.cache/mc-previous/commit" || die "linux didn't answer; nothing was replaced"
             swap linux mc-previous "$NEW agent start --name linux"
             settled linux mc-previous "$VERSION"
         fi
@@ -242,10 +244,11 @@ for machine in "$@"; do
         now="$(running windows)"
         [ -n "$now" ] || die "windows doesn't answer; nothing was replaced"
         if [ "$now" = "$VERSION" ]; then
-            on windows 'fc /b "%LOCALAPPDATA%\Programs\Master Control\mc-agent.exe" "%LOCALAPPDATA%\mc-check-target\release\mc-agent.exe" >nul' || die "windows's worker says it's $VERSION but isn't this build; nothing was replaced"
+            [ "$(on windows 'type "%LOCALAPPDATA%\mc-previous\commit" 2>nul || ver >nul' | tr -d ' ')" = "$COMMIT" ] || die "windows's worker says it's $VERSION but wasn't placed from this commit; nothing was replaced"
             settled windows mc-previous "$VERSION"
         else
             keep windows mc-previous "$VERSION"
+            on windows "echo $COMMIT>\"%LOCALAPPDATA%\\mc-previous\\commit\"" || die "windows didn't answer; nothing was replaced"
             swap windows mc-previous '"%LOCALAPPDATA%\mc-check-target\release\mc-agent.exe" start --name windows --any-network'
             settled windows mc-previous "$VERSION"
         fi

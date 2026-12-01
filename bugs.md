@@ -275,7 +275,7 @@ marked *found in testing*.
   - [x] Windows
 - [x] **A click by id on Linux may skip the take-over question** (*found in testing* 2026-12-01, by the Reviewer's trial; read in the code, not yet reproduced). Linux. `click_without_pointer` in `agent/src/takeover.rs` doesn't ask before the GTK 4 path presses Tab. Closed, not a bug: `bring_forward` always asks first, and on GNOME a saved Cancel refused it in 3 of 3 runs (X11 and the live question not run). #57
   - [x] Linux
-- [x] 2026-12-01 (Mac, Linux, Windows): **Running `place.sh` twice lost the way back** (*found in testing*, by the Sage and the Adversary), and a failed build could still be copied. Rewritten: it builds and checks first, never keeps the version being placed, replaces the app only once the worker answered, and undoes a replacement that hangs. `scripts/place-test.sh` runs it from start to finish on stand-in machines (38 cases; Windows' own commands only in its drill). #58
+- [x] 2026-12-01 (Mac, Linux, Windows): **Running `place.sh` twice lost the way back** (*found in testing*, by the Sage and the Adversary), and a failed build could still be copied. Rewritten: it builds and checks first, never keeps the version being placed, replaces the app only once the worker answered, and undoes a replacement that hangs. `scripts/place-test.sh` runs it from start to finish on stand-in machines (39 cases; Windows' own commands only in its drill). #58
   - [x] Mac
   - [x] Linux
   - [x] Windows
