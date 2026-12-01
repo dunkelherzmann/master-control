@@ -13,11 +13,14 @@
 #
 # On each machine, in this order: build, check the built program's version, keep the installed programs, replace the
 # worker, and only once it has answered, the app. A build that fails, or a machine that doesn't answer, changes nothing.
-#   - What is kept is never the version being placed, so a second run can't lose the way back.
+#   - What is kept is never the version being placed, so a second run can't lose the way back: the worker, the master
+#     and the app are each judged by their own version.
+#   - The Mac's master and app are put back when their replacement fails.
 #   - A worker's replacement runs outside the worker (its own systemd unit, its own scheduled task): mc-exec talks
 #     through that very worker. It puts the kept worker back by itself after three minutes unless `confirmed` is
 #     written, through the new worker, once it answers with the new version. It is only started when the worker
-#     doesn't already have that version, so an old answer can't be taken for the new one's.
+#     doesn't already have that version, so an old answer can't be taken for the new one's; one that has it (a run that
+#     was interrupted) is confirmed, so a wait still under way doesn't undo it.
 #   - The window's check and the copy of the app are one command: a window opened meanwhile is never replaced.
 set -eu
 MODE=place
@@ -31,7 +34,7 @@ cd "$ROOT"
 LINUX_HOST="${MC_LINUX_HOST:-linux}"
 WINDOWS_HOST="${MC_WINDOWS_HOST:-windows}"
 MASTER="$HOME/.local/opt/master-control/mctl"
-APP="/Applications/Master Control.app"
+APP="${MC_PLACE_APP:-/Applications/Master Control.app}"  # another place only in scripts/place-test.sh
 KEPT="$HOME/.local/opt/master-control/previous"
 VERSION="$(scripts/version.sh)"
 COMMIT="$(git rev-parse --short HEAD)"
@@ -49,7 +52,8 @@ on() { # machine command: run there, its output without carriage returns, its ex
     tr -d '\r' <"$TAR.out"; rm -f "$TAR.out"
 }
 running() { # machine: the version its worker answers with; empty when it doesn't
-    "$MASTER" call "$1" status 2>/dev/null | sed -n 's/.*"version":"\([^"]*\)".*/\1/p' || true
+    case "$1" in linux) host="$LINUX_HOST" ;; windows) host="$WINDOWS_HOST" ;; *) host="$1" ;; esac
+    "$MASTER" call "$host" status 2>/dev/null | sed -n 's/.*"version":"\([^"]*\)".*/\1/p' || true
 }
 kept() { # machine: the version of the worker kept there; empty when none is
     case "$1" in
@@ -57,12 +61,12 @@ kept() { # machine: the version of the worker kept there; empty when none is
     windows) on windows 'if exist "%LOCALAPPDATA%\mc-previous\mc-agent.exe" "%LOCALAPPDATA%\mc-previous\mc-agent.exe" --version' | cut -d' ' -f2 ;;
     esac
 }
-# Keeps a worker's installed programs in a folder of their own, all or nothing.
-keep() { # machine folder
+# Keeps a worker's installed programs, each one unless it is already the version being placed (a drill keeps both).
+keep() { # machine folder version
     if [ "$1" = linux ]; then
-        on linux "set -e; n=~/.cache/$2.new; rm -rf \$n; mkdir -p \$n; cp -p ~/.local/bin/mc-agent ~/Desktop/master-control \$n/; rm -rf ~/.cache/$2; mv \$n ~/.cache/$2"
+        on linux "set -e; mkdir -p ~/.cache/$2; for f in ~/.local/bin/mc-agent ~/Desktop/master-control; do if [ \"\$(\$f --version | cut -d' ' -f2)\" != '$3' ]; then cp -p \$f ~/.cache/$2/\${f##*/}.new; mv -f ~/.cache/$2/\${f##*/}.new ~/.cache/$2/\${f##*/}; fi; done"
     else
-        on windows "(if exist \"%LOCALAPPDATA%\\$2.new\" rmdir /s /q \"%LOCALAPPDATA%\\$2.new\") & mkdir \"%LOCALAPPDATA%\\$2.new\" && copy /y \"%LOCALAPPDATA%\\Programs\\Master Control\\mc-agent.exe\" \"%LOCALAPPDATA%\\$2.new\\\" >nul && copy /y \"%USERPROFILE%\\Desktop\\Master Control.exe\" \"%LOCALAPPDATA%\\$2.new\\\" >nul && (if exist \"%LOCALAPPDATA%\\$2\" rmdir /s /q \"%LOCALAPPDATA%\\$2\") && move \"%LOCALAPPDATA%\\$2.new\" \"%LOCALAPPDATA%\\$2\" >nul"
+        on windows "powershell -NoProfile -Command \"\$ErrorActionPreference='Stop'; \$d=\$env:LOCALAPPDATA+'\\$2'; New-Item -Force -ItemType Directory \$d | Out-Null; foreach (\$f in (\$env:LOCALAPPDATA+'\\Programs\\Master Control\\mc-agent.exe'),(\$env:USERPROFILE+'\\Desktop\\Master Control.exe')) { \$v=(& \$f --version | Out-String).Trim().Split(' ')[-1]; if (-not \$v) { throw 'no version' }; if (\$v -ne '$3') { \$n=\$d+'\\'+(Split-Path \$f -Leaf); Copy-Item -LiteralPath \$f (\$n+'.new') -Force; Move-Item -LiteralPath (\$n+'.new') \$n -Force } }\""
     fi >/dev/null || die "the old programs on $1 couldn't be kept; nothing was replaced"
 }
 # Starts a command that replaces the worker, outside it and beside the three minutes' wait, so one that hangs is undone
@@ -77,15 +81,16 @@ swap() { # machine folder command
           printf ':done\r\nschtasks /Delete /TN mc-place /F >nul 2>&1\r\n(goto) 2>nul & del "%%~f0"\r\n'; } >"$TAR"
         wtemp="$(on windows 'echo %TEMP%')"
         [ -n "$wtemp" ] || die "windows didn't answer"
-        mc-exec "$WINDOWS_HOST" --put "$TAR" "$wtemp\\mc-place.cmd"
+        mc-exec "$WINDOWS_HOST" --put "$TAR" "$wtemp\\mc-place.cmd" || die "the replacement on windows couldn't be sent; nothing was replaced"
         on windows "del /q \"%LOCALAPPDATA%\\$2\\confirmed\" 2>nul & schtasks /Create /TN mc-place /TR \"%TEMP%\\mc-place.cmd\" /SC ONCE /ST 00:00 /RL HIGHEST /F >nul 2>&1 && schtasks /Run /TN mc-place >nul"
     fi || die "the replacement on $1 couldn't be started; nothing was replaced"
 }
 # Waits for the worker to answer with a version, at most two minutes, and says so through it: that stops it being put back.
 settled() { # machine folder version
-    tries=0
-    while [ "$tries" -lt 40 ] && [ "$(running "$1")" != "$3" ]; do tries=$((tries + 1)); sleep 3; done
-    if [ "$(running "$1")" = "$3" ] && { if [ "$1" = linux ]; then on linux "touch ~/.cache/$2/confirmed"; else on windows "echo yes>\"%LOCALAPPDATA%\\$2\\confirmed\""; fi; }; then
+    # By the clock, and well inside the three minutes: a late answer must not be confirmed as it's being put back.
+    until=$(($(date +%s) + ${MC_PLACE_WAIT:-110}))
+    while [ "$(date +%s)" -lt "$until" ] && [ "$(running "$1")" != "$3" ]; do sleep 3; done
+    if [ "$(running "$1")" = "$3" ] && { if [ "$1" = linux ]; then on linux "mkdir -p ~/.cache/$2 && touch ~/.cache/$2/confirmed"; else on windows "(if not exist \"%LOCALAPPDATA%\\$2\" mkdir \"%LOCALAPPDATA%\\$2\") & echo yes>\"%LOCALAPPDATA%\\$2\\confirmed\""; fi; }; then
         echo "  $1's worker: $3"
         return 0
     fi
@@ -104,7 +109,7 @@ app_there() { # machine source
     if [ "$1" = linux ]; then
         on linux "set -e; if pgrep -f '[D]esktop/master-control\$' >/dev/null; then echo open; else cp -p $2 ~/Desktop/master-control.new; mv -f ~/Desktop/master-control.new ~/Desktop/master-control; ~/Desktop/master-control --version; fi"
     else
-        on windows "tasklist /FI \"IMAGENAME eq Master Control.exe\" /NH | find \"Master Control.exe\" >nul && echo open || (copy /y \"$2\" \"%USERPROFILE%\\Desktop\\Master Control.exe\" >nul && \"%USERPROFILE%\\Desktop\\Master Control.exe\" --version)"
+        on windows "powershell -NoProfile -Command \"if (Get-Process | Where-Object { \$_.Path -eq (\$env:USERPROFILE + '\\Desktop\\Master Control.exe') }) { exit 1 }\" && (copy /y \"$2\" \"%USERPROFILE%\\Desktop\\Master Control.exe\" >nul && \"%USERPROFILE%\\Desktop\\Master Control.exe\" --version || echo not copied) || echo open"
     fi
 }
 app_put() { # machine source version
@@ -114,9 +119,11 @@ app_put() { # machine source version
     echo "  $1's app: $3"
 }
 mac_app() { # source: the window's check and the copy together
-    if pgrep -f "^$APP/Contents/MacOS/master-control$" >/dev/null; then die "Master Control's window is open on the Mac: not replaced"; else rsync -a --delete "$1/" "$APP/"; fi
-    codesign -v "$APP"
+    if pgrep -f "^$APP/Contents/MacOS/master-control$" >/dev/null; then die "Master Control's window is open on the Mac: not replaced"; else rsync -a --checksum --delete "$1/" "$APP/" && codesign -v "$APP"; fi
 }
+# Moved into place: a copy over the old file keeps a signature that macOS kills it for.
+mac_master() { cp -p "$1" "$MASTER.new" && mv -f "$MASTER.new" "$MASTER"; }
+app_number() { number "$1/Contents/MacOS/master-control"; }
 number() { "$@" --version | cut -d' ' -f2; }
 
 case "$MODE" in
@@ -125,7 +132,7 @@ drill)
         [ "$machine" != mac ] || die "a drill is for linux or windows"
         before="$(running "$machine")"
         [ -n "$before" ] || die "$machine doesn't answer"
-        keep "$machine" mc-drill
+        keep "$machine" mc-drill none
         if [ "$machine" = linux ]; then swap linux mc-drill 'systemctl --user stop master-control; sleep 900'
         else swap windows mc-drill 'schtasks /End /TN "Master Control" & taskkill /F /IM mc-agent.exe & ping -n 200 127.0.0.1'; fi
         sleep 20
@@ -143,15 +150,15 @@ back)
     for machine in "$@"; do
         if [ "$machine" = mac ]; then
             [ -x "$KEPT/mctl" ] && [ -d "$KEPT/Master Control.app" ] || die "nothing is kept on the Mac"
-            mac_app "$KEPT/Master Control.app"
-            cp -p "$KEPT/mctl" "$MASTER.new" && mv -f "$MASTER.new" "$MASTER"
-            echo "  mac: master $(number "$MASTER"), app $(number "$APP/Contents/MacOS/master-control")"
+            mac_app "$KEPT/Master Control.app" && mac_master "$KEPT/mctl" || die "the Mac couldn't be put back"
+            [ "$(number "$MASTER")" = "$(number "$KEPT/mctl")" ] && [ "$(app_number "$APP")" = "$(app_number "$KEPT/Master Control.app")" ] || die "the Mac's copies aren't the kept ones"
+            echo "  mac: master $(number "$MASTER"), app $(app_number "$APP")"
             continue
         fi
         old="$(kept "$machine")"
         [ -n "$old" ] || die "nothing is kept on $machine"
         if [ "$(running "$machine")" = "$old" ]; then
-            echo "  $machine's worker: $old already"
+            settled "$machine" mc-previous "$old"
         elif [ "$machine" = linux ]; then
             swap linux mc-previous '$HOME/.cache/mc-previous/mc-agent start --name linux'
             settled linux mc-previous "$old"
@@ -159,7 +166,11 @@ back)
             swap windows mc-previous '"%LOCALAPPDATA%\mc-previous\mc-agent.exe" start --name windows --any-network'
             settled windows mc-previous "$old"
         fi
-        if [ "$machine" = linux ]; then app_put linux '~/.cache/mc-previous/master-control' "$old"; else app_put windows '%LOCALAPPDATA%\mc-previous\Master Control.exe' "$old"; fi
+        if [ "$machine" = linux ]; then
+            app_put linux '~/.cache/mc-previous/master-control' "$(on linux '~/.cache/mc-previous/master-control --version' | cut -d' ' -f2)"
+        else
+            app_put windows '%LOCALAPPDATA%\mc-previous\Master Control.exe' "$(on windows '"%LOCALAPPDATA%\mc-previous\Master Control.exe" --version' | cut -d' ' -f2)"
+        fi
     done
     exit
     ;;
@@ -170,17 +181,21 @@ echo "placing $VERSION ($COMMIT)"
 for machine in "$@"; do
     case "$machine" in
     mac)
-        cargo build --quiet --release -p mctl
-        macos/scripts/build.sh >/dev/null
+        cargo build --quiet --release -p mctl || die "the build on the Mac failed; nothing was replaced"
+        macos/scripts/build.sh >/dev/null || die "the build on the Mac failed; nothing was replaced"
         BUILT="$ROOT/dist/Master Control.app"
-        [ "$(number target/release/mctl)" = "$VERSION" ] && [ "$(number "$BUILT/Contents/MacOS/master-control")" = "$VERSION" ] || die "the Mac's build doesn't say it's $VERSION"
-        if [ "$(number "$MASTER")" != "$VERSION" ] && [ "$(number "$APP/Contents/MacOS/master-control")" != "$VERSION" ]; then
-            rm -rf "$KEPT.new" && mkdir -p "$KEPT.new" && cp -p "$MASTER" "$KEPT.new/mctl" && ditto "$APP" "$KEPT.new/Master Control.app" && rm -rf "$KEPT" && mv "$KEPT.new" "$KEPT"
+        [ "$(number target/release/mctl)" = "$VERSION" ] && [ "$(app_number "$BUILT")" = "$VERSION" ] || die "the Mac's build doesn't say it's $VERSION; nothing was replaced"
+        mkdir -p "$KEPT"
+        if [ "$(number "$MASTER")" != "$VERSION" ]; then
+            cp -p "$MASTER" "$KEPT/mctl.new" && mv -f "$KEPT/mctl.new" "$KEPT/mctl" || die "the Mac's master couldn't be kept; nothing was replaced"
         fi
-        mac_app "$BUILT"
-        # A new file moved into place: copying over the old one leaves a signature macOS then kills it for.
-        cp target/release/mctl "$MASTER.new" && mv -f "$MASTER.new" "$MASTER"
-        [ "$(number "$MASTER")" = "$VERSION" ] && [ "$(number "$APP/Contents/MacOS/master-control")" = "$VERSION" ] || die "the Mac's copies don't say they're $VERSION"
+        if [ "$(app_number "$APP")" != "$VERSION" ]; then
+            rm -rf "$KEPT/new.app" && ditto "$APP" "$KEPT/new.app" && rm -rf "$KEPT/Master Control.app" && mv "$KEPT/new.app" "$KEPT/Master Control.app" || die "the Mac's app couldn't be kept; nothing was replaced"
+        fi
+        if mac_app "$BUILT" && mac_master target/release/mctl && [ "$(number "$MASTER")" = "$VERSION" ] && [ "$(app_number "$APP")" = "$VERSION" ]; then :; else
+            if rsync -a --checksum --delete "$KEPT/Master Control.app/" "$APP/" && mac_master "$KEPT/mctl"; then die "the Mac's replacement failed; it was put back as it was"; fi
+            die "the Mac's replacement failed, and it couldn't be put back: run scripts/place.sh --back mac"
+        fi
         echo "  the Mac's master and app: $VERSION"
         ;;
     linux)
@@ -192,9 +207,9 @@ for machine in "$@"; do
         now="$(running linux)"
         [ -n "$now" ] || die "linux doesn't answer; nothing was replaced"
         if [ "$now" = "$VERSION" ]; then
-            echo "  linux's worker: $VERSION already"
+            settled linux mc-previous "$VERSION"
         else
-            keep linux mc-previous
+            keep linux mc-previous "$VERSION"
             swap linux mc-previous "$NEW agent start --name linux"
             settled linux mc-previous "$VERSION"
         fi
@@ -216,9 +231,9 @@ for machine in "$@"; do
         now="$(running windows)"
         [ -n "$now" ] || die "windows doesn't answer; nothing was replaced"
         if [ "$now" = "$VERSION" ]; then
-            echo "  windows' worker: $VERSION already"
+            settled windows mc-previous "$VERSION"
         else
-            keep windows mc-previous
+            keep windows mc-previous "$VERSION"
             swap windows mc-previous '"%LOCALAPPDATA%\mc-check-target\release\mc-agent.exe" start --name windows --any-network'
             settled windows mc-previous "$VERSION"
         fi

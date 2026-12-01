@@ -1,6 +1,7 @@
 #!/bin/bash
-# Runs place.sh's own functions against a stand-in machine, and tries every way a replacement can end. Needs no machine
-# and replaces nothing (place.sh --drill is the test on real ones). scripts/check.sh runs it on the Mac.
+# Tries the ways an install can end, first on place.sh's own functions, then on the whole script with stand-in machines.
+# It needs no machine and replaces nothing (place.sh --drill is the test on real ones). Windows' own commands are only
+# run on Windows. scripts/check.sh runs it on the Mac.
 set -u
 cd "$(dirname "$0")/.." || exit 2
 TMP="$(mktemp -d)"
@@ -24,10 +25,11 @@ try() { # what, ok or fail, text it must say, whether `confirmed` is written, co
     local said=no; grep -q 'touch.*confirmed' "$TMP/log" && said=yes
     if [ "$got" = "$want" ] && [[ "$out" == *"$text"* ]] && [ "$said" = "$marks" ]; then echo "ok   $what"; else echo "FAIL $what: $got, confirmed $said: $out"; FAILED=1; fi
 }
-forty="$(for _ in $(seq 41); do printf 'none '; done)"
+MC_PLACE_WAIT=1
+forty="none none none none"
 SAYS="" ANSWERS="none none 9 9"; try "the new worker answers" ok "worker: 9" yes settled linux mc-previous 9
 ANSWERS="none"; try "nothing answers" fail "doesn't answer" no settled linux mc-previous 9
-ANSWERS="$forty 8"; try "the old worker is put back" fail "on 8 again" no settled linux mc-previous 9
+ANSWERS="$forty 8"; date() { [ -f "$TMP/clock" ] || echo 0 >"$TMP/clock"; n=$(($(cat "$TMP/clock") + 1)); echo $n >"$TMP/clock"; echo $n; }; try "the old worker is put back" fail "on 8 again" no settled linux mc-previous 9
 ANSWERS="8 8 8"; try "the old worker keeps answering" fail "on 8 again" no settled linux mc-previous 9
 DEAF=1 ANSWERS="9 9"; try "the new worker answers but takes no command" fail "without taking commands" yes settled linux mc-previous 9; DEAF=
 SAYS=open; try "the window is open" fail "window is open" no app_put linux new 9
@@ -38,5 +40,62 @@ DEAF=1; try "the machine can't be reached" fail "not 9" no app_put linux new 9; 
 # The version is read from a worker's answer, wherever in it it stands.
 MASTER="$TMP/mctl"; printf '#!/bin/sh\necho '"'"'{"os":"linux","version":"1.2.3","x":"y"}'"'"'\n' >"$MASTER"; chmod +x "$MASTER"
 unset -f running; . "$TMP/functions.sh"
+LINUX_HOST=linux WINDOWS_HOST=windows
 [ "$(running linux)" = 1.2.3 ] && echo "ok   the version is read" || { echo "FAIL the version is read: $(running linux)"; FAILED=1; }
+
+# ---- The whole script, from start to finish, on stand-in machines: a folder each, whose "worker" is a file holding the
+# version it answers with. mc-exec runs the Linux commands here, in the stand-in's home.
+REAL="$PWD"
+machines() { # old version everywhere
+    F="$TMP/full"; rm -rf "$F"; mkdir -p "$F/bin" "$F/repo/scripts" "$F/repo/macos/scripts" "$F/home/.local/opt/master-control" "$F/lin/.local/bin" "$F/lin/Desktop" "$F/app/Contents/MacOS"
+    cp "$REAL/scripts/place.sh" "$F/repo/scripts/"; printf '#!/bin/sh\necho 9\n' >"$F/repo/scripts/version.sh"
+    program() { printf '#!/bin/sh\n[ "${1:-}" = --version ] && echo "prog %s" && exit\n[ "${NOSTART:-}" ] && [ %s = 9 ] && exit 0\nrm -f "$HOME/.local/bin/mc-agent"; cp "$0" "$HOME/.local/bin/mc-agent"; echo %s >"$HOME/running"\n' "$2" "$2" "$2" >"$1"; chmod +x "$1"; touch -t 202601010000 "$1"; }  # same size and time, as a build's can be: only the contents tell
+    program "$F/lin/.local/bin/mc-agent" 8; program "$F/lin/Desktop/master-control" 8; echo 8 >"$F/lin/running"
+    printf '#!/bin/sh\n[ "$1" = --version ] && echo "mctl 8" && exit\n[ "$1" = call ] && echo "$2" >>"%s/asked" && [ "$2" = box ] && echo "{\\"version\\":\\"$(cat %s/lin/running)\\"}"\n' "$F" "$F" >"$F/home/.local/opt/master-control/mctl"
+    program "$F/app/Contents/MacOS/master-control" 8
+    cat >"$F/bin/mc-exec" <<'X'
+#!/bin/bash
+F="$(dirname "$(dirname "$0")")"; echo "$*" >>"$F/sent"; m="$1"; shift
+[ "$1" = --put ] && { [ -z "${NOPUT:-}" ] && cp "$2" "$F/put"; exit $?; }
+[ "$1" = --timeout ] && shift 2
+[ "$m" = box ] || { case "$1" in *TEMP*) echo 'C:\T' ;; *) echo "${WINSAYS:-mc-agent 9}" ;; esac; exit 0; }
+case "$1" in *"cargo build"*) [ -z "${NOBUILD:-}" ] || exit 1; mkdir -p "$F/lin/.cache/mc-check-target/x86_64-unknown-linux-musl/release"; cp "$F/new" "$F/lin/.cache/mc-check-target/x86_64-unknown-linux-musl/release/master-control"; exit ;; esac
+HOME="$F/lin" PATH="$F/bin:$PATH" sh -c "$1"
+X
+    printf '#!/bin/bash\nwhile [ "$1" != sh ]; do shift; done\n"$@" >/dev/null 2>&1 &\n' >"$F/bin/systemd-run"
+    printf '#!/bin/sh\nexit ${WINDOW_OPEN:-1}\n' >"$F/bin/pgrep"; printf '#!/bin/sh\nexit ${BADSIGN:-0}\n' >"$F/bin/codesign"
+    printf '#!/bin/sh\n[ -z "${NODITTO:-}" ] && cp -Rp "$1" "$2"\n' >"$F/bin/ditto"; printf '#!/bin/sh\n/bin/sleep 0.02\n' >"$F/bin/sleep"
+    printf '#!/bin/sh\n[ "$1" = status ] && exit; [ "$1" = archive ] && exit; echo abc\n' >"$F/bin/git"
+    printf '#!/bin/sh\n[ -z "${NOBUILD:-}" ] || exit 1; mkdir -p target/release; sed "s/mctl 8/mctl 9/" "$HOME/.local/opt/master-control/mctl" >target/release/mctl; chmod +x target/release/mctl\n' >"$F/bin/cargo"
+    printf '#!/bin/sh\nmkdir -p "dist/Master Control.app/Contents/MacOS"; cp -p "%s/new" "dist/Master Control.app/Contents/MacOS/master-control"\n' "$F" >"$F/repo/macos/scripts/build.sh"
+    program "$F/new" 9; chmod +x "$F"/bin/* "$F/repo/macos/scripts/build.sh" "$F/repo/scripts/"* "$F/home/.local/opt/master-control/mctl"
+}
+place() { OUT="$(cd "$F/repo" && env HOME="$F/home" PATH="$F/bin:$PATH" MC_PLACE_APP="$F/app" MC_LINUX_HOST=box MC_WINDOWS_HOST=pc MC_PLACE_WAIT="${WAIT:-3}" "$@" 2>&1)" && GOT=ok || GOT=fail; }
+v() { [ -e "$1" ] && "$1" --version | cut -d' ' -f2 || echo none; }
+state() { echo "worker $(cat "$F/lin/running") app $(v "$F/lin/Desktop/master-control") kept $(v "$F/lin/.cache/mc-previous/mc-agent")/$(v "$F/lin/.cache/mc-previous/master-control") mac $(v "$F/home/.local/opt/master-control/mctl")/$(v "$F/app/Contents/MacOS/master-control") kept $(v "$F/home/.local/opt/master-control/previous/mctl")/$(v "$F/home/.local/opt/master-control/previous/Master Control.app/Contents/MacOS/master-control")"; }
+expect() { # what, ok or fail, state, text
+    local is; is="$(state)"
+    if [ "$GOT" = "$2" ] && [ "$is" = "$3" ] && [[ "$OUT" == *"$4"* ]]; then echo "ok   $1"; else echo "FAIL $1: $GOT, $is: $OUT"; FAILED=1; fi
+}
+OLDMAC="mac 8/8 kept none/none" NEWMAC="mac 9/9 kept 8/8"
+machines; place scripts/place.sh linux; expect "linux: placed, the old kept" ok "worker 9 app 9 kept 8/8 $OLDMAC" "placed 9"
+grep -qx box "$F/asked" && ! grep -qx linux "$F/asked" && echo "ok   the machine is asked by its own name" || { echo "FAIL the machine's name"; FAILED=1; }
+/bin/sleep 2; place true; expect "linux: not undone afterwards" ok "worker 9 app 9 kept 8/8 $OLDMAC" ""
+place scripts/place.sh linux; expect "linux: a second run keeps the way back" ok "worker 9 app 9 kept 8/8 $OLDMAC" "placed 9"
+place scripts/place.sh --back linux; expect "linux: put back" ok "worker 8 app 8 kept 8/8 $OLDMAC" "app: 8"
+machines; place env NOBUILD=1 scripts/place.sh linux; expect "linux: a failed build replaces nothing" fail "worker 8 app 8 kept none/none $OLDMAC" "nothing was replaced"
+machines; WAIT=1; place env NOSTART=1 scripts/place.sh linux; WAIT=3; expect "linux: a worker that doesn't start leaves the app alone" fail "worker 8 app 8 kept 8/8 $OLDMAC" "app wasn't touched"
+machines; place env WINDOW_OPEN=0 scripts/place.sh linux; expect "linux: an open window's app isn't replaced" fail "worker 9 app 8 kept 8/8 $OLDMAC" "window is open"
+place scripts/place.sh linux; expect "linux: and the run after it finishes" ok "worker 9 app 9 kept 8/8 $OLDMAC" "placed 9"
+machines; mkdir -p "$F/lin/.cache/mc-previous"; echo 9 >"$F/lin/running"; place scripts/place.sh linux; [ -e "$F/lin/.cache/mc-previous/confirmed" ] || GOT="unconfirmed"; expect "linux: after an interrupted run the worker is confirmed" ok "worker 9 app 9 kept none/none $OLDMAC" "placed 9"
+machines; place scripts/place.sh linux; echo 8 >"$F/lin/running"; program "$F/lin/.local/bin/mc-agent" 8; place scripts/place.sh linux; expect "linux: an old worker beside a new app keeps the old app" ok "worker 9 app 9 kept 8/8 $OLDMAC" "placed 9"
+OLDLIN="worker 8 app 8 kept none/none"
+machines; place scripts/place.sh mac; expect "mac: placed, the old kept" ok "$OLDLIN $NEWMAC" "placed 9"
+place scripts/place.sh mac; expect "mac: a second run keeps the way back" ok "$OLDLIN $NEWMAC" "placed 9"
+place scripts/place.sh --back mac; expect "mac: put back" ok "$OLDLIN mac 8/8 kept 8/8" "master 8, app 8"
+machines; place env NODITTO=1 scripts/place.sh mac; expect "mac: what can't be kept isn't replaced" fail "$OLDLIN mac 8/8 kept 8/none" "nothing was replaced"
+machines; place env BADSIGN=1 scripts/place.sh mac; expect "mac: a failed replacement is put back" fail "$OLDLIN mac 8/8 kept 8/8" "put back as it was"
+machines; place env NOBUILD=1 scripts/place.sh mac; expect "mac: a failed build replaces nothing" fail "$OLDLIN $OLDMAC" "nothing was replaced"
+machines; place env WINDOW_OPEN=0 scripts/place.sh mac; expect "mac: an open window isn't replaced" fail "$OLDLIN mac 8/8 kept 8/8" "window is open"
+machines; sed 's/^case "\$MODE" in$/swap windows mc-previous x; exit; case x in/' "$F/repo/scripts/place.sh" >"$F/repo/scripts/p.sh"; chmod +x "$F/repo/scripts/p.sh"; place env NOPUT=1 scripts/p.sh windows; [ "$GOT" = fail ] && ! grep -q schtasks "$F/sent" && echo "ok   windows: what can't be sent isn't started" || { echo "FAIL windows put: $OUT"; FAILED=1; }
 exit $FAILED
