@@ -40,7 +40,8 @@ on Linux, Windows and macOS. Rust core; it productises the `master-control` skil
 - `macos/scripts/build.sh` makes `dist/Master Control.app`; the Linux file is the static musl build, and the Linux
   worker is that same file (`master-control agent start`); there is no separate Linux `mc-agent` to ship.
 - `scripts/place.sh [mac linux windows]` builds the last commit and installs it on all three (master, apps,
-  workers), and fails unless every copy then reports the new version. Use it instead of doing those steps by hand.
+  workers), and fails unless every copy then reports the new version. Each worker puts the old program back by itself unless
+  the new one is confirmed; `--back` undoes an install, `--drill` proves the way back.
 - **Installed copies:** `/Applications` on the Mac, the desktop on Linux and Windows. Workers: Linux (service
   `master-control`) and Windows (task "Master Control"), both paired; the Windows firewall rule covers public
   networks too (his choice).
@@ -139,7 +140,6 @@ on Linux, Windows and macOS. Rust core; it productises the `master-control` skil
   press).
 - **Fonts:** embed only a static file per weight (`fc-scan` says `variable=False`); Ubuntu's R/M/B files are one
   variable font, which the simple rasteriser draws at regular weight only.
-- **Tables of platform facts** (syscall numbers) come from the machine's own headers (`scripts/gen-syscalls.sh`).
 - **ETW:** read provider event layouts from the machine (`Get-WinEvent -ListProvider`) before decoding; a
   system-logger-mode session can carry manifest providers and classic kernel flags together.
 - **Porting a tracer feature:** list the reference's behaviours from our source, read the platform's event layouts

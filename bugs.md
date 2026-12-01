@@ -265,3 +265,7 @@ marked *found in testing*.
   - [x] Mac
   - [x] Linux
   - [x] Windows
+- [x] 2026-12-01 (Mac, Linux, Windows): **An install had no way back** (*found in testing*, by the Adversary): a worker that didn't start would have put its machine out of reach. `place.sh` keeps what it replaces, each worker puts itself back unless the master confirms the new one, `--back` undoes an install, and `--drill` proved it on both workers. #PR
+  - [x] Mac
+  - [x] Linux
+  - [x] Windows

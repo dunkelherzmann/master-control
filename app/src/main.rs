@@ -212,6 +212,7 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             };
             let mut app = ui::App::new(Arc::new(Real), 2.0);
+            app.set_version("0.2");
             app.set_identity("this-machine.local", "macOS 27.2 · 00:11:22:33:44:55");
             // A stand-in for what is going on, unless the real thing is asked for.
             if std::env::var_os("MC_PICTURE_LIVE").is_some() {
