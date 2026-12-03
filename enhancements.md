@@ -573,3 +573,8 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
 
 - [ ] 2026-12-01 (Windows): **An icon for the Windows program's file** (*found in testing*). It needs a simpler drawing at 16, 24 and 32 px (`design/icon-small.svg`), drafted and approved before it ships: the full icon shrunk is a smear there (Designer, 2026-12-01).
   - [ ] Windows
+
+- [ ] 2026-12-03 (Mac, Linux, Windows): **Translate the app with a language file: export the English one, translate its entries 1:1, import it back.** His words: "For all apps, add the ability to export the english language file and change 1:1 the text entries to the desired language so that any person or AI agent can translate the app to any other language and then import that language file into the app". Every text the app shows moves into one English language file, one entry per text (a fixed key and its English words); Settings gets Export English Language File… and Import Language File…, and an imported file joins the language list (an entry it leaves out shows in English). The file format, the checks on import and the commands are the ones planned for Herb's Download Manager (its `enhancements.md`, same date), so every app takes the same file. Master Control's window and `mctl`'s messages; its MCP tools' names and replies stay English, since agents read them.
+  - [ ] Mac
+  - [ ] Linux
+  - [ ] Windows
