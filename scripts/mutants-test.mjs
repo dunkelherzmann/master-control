@@ -15,7 +15,7 @@ const script = fileURLToPath(new URL("./mutants.sh", import.meta.url));
 // source it saw. The first run also edits the worktree, as a session may between two chunks.
 const cargo = `#!/bin/sh
 [ "$2" = --version ] && exit 0
-case " $* " in *" --list "*) i=0; while [ $i -lt $MUTANTS ]; do echo "m$i"; i=$((i+1)); done; exit 0 ;; esac
+case " $* " in *" --list "*) [ -n "$FAIL_LIST" ] && exit 1; i=0; while [ $i -lt $MUTANTS ]; do echo "m$i"; i=$((i+1)); done; exit 0 ;; esac
 out= shard=0/1 skip= diff=
 while [ $# -gt 0 ]; do
     case $1 in
@@ -73,14 +73,16 @@ done
 exit $code
 `;
 
-// The real ps, but a process running a script named "big" is shown as 8 GB, and one named "late" once $WATCH/grown is
-// there: the watchdog sees oversized processes without any being made. The first listing after that fails.
+// The real ps, but a shell running a script named "big" is shown as 8 GB, and one running "late" once $WATCH/grown is
+// there: the watchdog sees oversized processes without any being made. The first listing after that fails. Without -ww
+// it cuts its lines at COLUMNS, as Linux's ps does even into a pipe.
 const ps = `#!/bin/sh
 case "$2" in *rss=*) [ -f "$WATCH/grown" ] && [ ! -f "$WATCH/failed" ] && { : >"$WATCH/failed"; exit 1; } ;; esac
+case "$*" in *ww*) width=1- ;; *) width=1-\${COLUMNS:-} ;; esac
 /bin/ps "$@" | awk -v spec="$2" -v watch="$WATCH" -v grown="$([ -f "$WATCH/grown" ] && echo 1)" '
     BEGIN { n = split(spec, column, ","); for (i = 1; i <= n; i++) if (column[i] == "rss=") rss = i }
-    rss && watch != "" && (index($0, "/big") || (grown && index($0, "/late"))) { $rss = 8388608 }
-    { print }'
+    rss && watch != "" && ($0 ~ /[ \\/]sh [^ ]*\\/big$/ || (grown && $0 ~ /[ \\/]sh [^ ]*\\/late$/)) { $rss = 8388608 }
+    { print }' | cut -c"$width"
 `;
 
 const slot = `import os, subprocess, sys
@@ -106,7 +108,7 @@ function mutants(count, { withSlot = true, branch = false, env = {}, then = null
         write(path.join(repo, "scripts/mutants.sh"), fs.readFileSync(script));
         write(path.join(repo, "src.rs"), "original\n");
         write(path.join(home, ".cargo/bin/cargo"), cargo, 0o755);
-        if (env.WATCH) write(path.join(home, ".cargo/bin/ps"), ps, 0o755);
+        if (env.WATCH || env.COLUMNS) write(path.join(home, ".cargo/bin/ps"), ps, 0o755);
         if (withSlot) write(path.join(home, ".agents/library/herberts-preferences/scripts/slot.py"), slot);
         const git = (...args) => spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
         spawnSync("git", ["init", "-q", repo]);
@@ -117,7 +119,7 @@ function mutants(count, { withSlot = true, branch = false, env = {}, then = null
             git("add", ".gitignore", "src.rs", "scripts/mutants.sh"); git("commit", "-qm", "base"); git("branch", "base");
             write(path.join(repo, "src.rs"), "original\n"); git("commit", "-qam", "change");
         }
-        const clean = { ...process.env, HOME: home, LOG: log, TMPDIR: tmp, MUTANTS: String(count), WORKTREE: repo, FAIL_SHARD: "", SECOND: "", STOP: "", ORPHAN: "", WATCH: "", KILLTOP: "", MUTANTS_BASE: "base", ...env };
+        const clean = { ...process.env, HOME: home, LOG: log, TMPDIR: tmp, MUTANTS: String(count), WORKTREE: repo, FAIL_SHARD: "", FAIL_LIST: "", SECOND: "", STOP: "", ORPHAN: "", WATCH: "", KILLTOP: "", MUTANTS_BASE: "base", ...env };
         for (const name of ["SLOT_HELD", "MUTANTS_CHUNK", "MUTANTS_JOBS"]) if (!(name in env)) delete clean[name];
         const start = (vars) => spawnSync("sh", [path.join(repo, "scripts/mutants.sh"), ...(branch ? [] : ["--all"])], { encoding: "utf8", env: vars });
         const snapshots = () => fs.readdirSync(tmp).filter((name) => name.startsWith("mc-mutants.")).sort();
@@ -185,7 +187,6 @@ test("a second run in the same worktree is refused and changes nothing", posix, 
     assert.deepEqual(r.log.filter((l) => l.startsWith("diff ")), ["diff 1", "diff 1", "diff 1"], r.log.join("\n"));
 });
 
-// Linux's ps cuts at COLUMNS even into a pipe (the Mac's does not).
 test("a second run is refused too where COLUMNS would cut the first one's command short", posix, () => {
     const r = mutants(12, { branch: true, env: { SECOND: "1", COLUMNS: "20" } });
     assert.equal(r.status, 0, r.out);
@@ -212,6 +213,20 @@ test("MUTANTS_OUT moves the results", posix, () => {
         assert.ok(fs.existsSync(path.join(out, "mutants.out/caught.txt")));
     } finally {
         fs.rmSync(out, { recursive: true, force: true });
+    }
+});
+
+test("messages name the folder MUTANTS_OUT moved the results to", posix, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mc-mutants-said-"));
+    try {
+        const out = path.join(dir, "out"), env = { MUTANTS_OUT: out, SLOT_HELD: "1" };
+        for (const [more, file] of [[{ FAIL_LIST: "1" }, "run.log"], [{ FAIL_SHARD: "0/1" }, "mutants.out"], [{ WATCH: path.join(dir, "watch") }, "memory.log"]]) {
+            const r = mutants(3, { env: { ...env, ...more } });
+            assert.ok(r.out.includes(path.join(out, file)), r.out);
+            assert.ok(!r.out.includes(".build/mutants"), r.out);
+        }
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
     }
 });
 

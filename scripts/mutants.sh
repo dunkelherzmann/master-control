@@ -167,7 +167,7 @@ case "${1:-}" in
         set -- --in-diff "$OUT/branch.diff" "$@" ;;
 esac
 if ! listed="$(cargo mutants --package "$PACKAGE" --list "$@" 2>"$OUT/run.log")"; then
-    echo "mutants: cargo-mutants couldn't list the mutants; see .build/mutants/run.log"
+    echo "mutants: cargo-mutants couldn't list the mutants; see $OUT/run.log"
     tail -5 "$OUT/run.log"
     exit 1
 fi
@@ -222,7 +222,7 @@ while [ "$k" -lt "$chunks" ]; do
     case $code in
         0|2|3) ;;
         *)
-            echo "mutants: cargo-mutants failed (exit $code) in chunk $(( k + 1 ))/$chunks; the earlier chunks' results are in .build/mutants/mutants.out; see .build/mutants/run.log"
+            echo "mutants: cargo-mutants failed (exit $code) in chunk $(( k + 1 ))/$chunks; the earlier chunks' results are in $R; see $OUT/run.log"
             tail -5 "$OUT/run.log"
             exit 1 ;;
     esac
@@ -237,7 +237,7 @@ for o in json.load(open(sys.argv[1]))["outcomes"]:
     k=$(( k + 1 ))
 done
 
-[ -s "$OUT/memory.log" ] && echo "mutants: $(grep -c . "$OUT/memory.log") process(es) killed above ${MUTANTS_MEM_GB:-4} GB; see .build/mutants/memory.log"
+[ -s "$OUT/memory.log" ] && echo "mutants: $(grep -c . "$OUT/memory.log") process(es) killed above ${MUTANTS_MEM_GB:-4} GB; see $OUT/memory.log"
 count() { n=$(grep -c . "$R/$1" 2>/dev/null); echo "${n:-0}"; }
 echo "mutants: $(count caught.txt) caught, $(count missed.txt) missed, $(count timeout.txt) timed out, $(count unviable.txt) unviable"
 [ -s "$R/missed.txt" ] && sed 's/^/    missed: /' "$R/missed.txt" | head -20
