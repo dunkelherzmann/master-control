@@ -1055,8 +1055,16 @@ pub fn run(directory: &Path) -> io::Result<()> {
     // reports are.
     // Why the system's events aren't the source although this user may become root: told in the answer.
     let mut events_error = None;
-    // This process (what it starts: the target, the markers) and a program followed from outside.
-    let wanted = Arc::new(Mutex::new(HashSet::from_iter([std::process::id()].into_iter().chain(attach))));
+    // This process (what it starts: the target, the markers), and a program followed from outside with everything it
+    // has started so far, however deep; what they start later is added as it starts (`read_line`).
+    let mut wanted = HashSet::from([std::process::id()]);
+    let mut below: Vec<u32> = attach.into_iter().collect();
+    while let Some(pid) = below.pop() {
+        if wanted.insert(pid) {
+            below.extend(children(pid));
+        }
+    }
+    let wanted = Arc::new(Mutex::new(wanted));
     let events = if has_root() {
         let ready = Events::start(wanted.clone()).and_then(|events| {
             if !events.settle(Duration::from_secs(8), |_| {})? {

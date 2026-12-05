@@ -443,6 +443,39 @@ fn a_running_program_is_followed_and_left_running() {
     assert_eq!(s.test.refused("observe_start", json!({"pid": 0})), (400, "bad_input".into()));
 }
 
+/// What an attached program had started before the session, however deep, is followed too: its files are recorded
+/// under its own pid.
+#[test]
+fn what_an_attached_program_started_before_is_followed_too() {
+    if !by_events() {
+        return;
+    }
+    let s = Session::new();
+    let (ready, go, file) = (s.path("ready.txt"), s.path("go.txt"), s.path("from-grandchild.txt"));
+    struct Release(String);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            let _ = std::fs::write(&self.0, "go");
+        }
+    }
+    let _release = Release(go.clone());
+    // The program starts a child, which starts a grandchild that says it is there and waits.
+    let mut target = std::process::Command::new(TARGET).args(["spawn".into(), "spawn".into(), format!("write={ready}|1"), format!("await={go}"), format!("write={file}|x")]).stdout(std::process::Stdio::null()).spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !std::path::Path::new(&ready).exists() {
+        assert!(Instant::now() < deadline, "the grandchild never started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let session = s.test.tool("observe_start", json!({"pid": target.id()}))["session"].as_u64().unwrap();
+    std::fs::write(&go, "go").unwrap();
+    assert!(target.wait().unwrap().success());
+    s.finished(session);
+    s.test.tool("observe_stop", json!({"session": session}));
+    let written = s.events(session, json!({"class": "file", "op": "write", "subject": file}));
+    assert!(!written.is_empty(), "the grandchild's write: {:?}", s.events(session, json!({})));
+    assert_ne!(written[0]["pid"], json!(target.id()));
+}
+
 #[test]
 fn mistakes_are_refused_with_a_reason() {
     let s = Session::new();
