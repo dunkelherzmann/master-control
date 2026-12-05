@@ -1056,20 +1056,26 @@ pub fn run(directory: &Path) -> io::Result<()> {
     // Why the system's events aren't the source although this user may become root: told in the answer.
     let mut events_error = None;
     // This process (what it starts: the target, the markers), and a program followed from outside with everything it
-    // has started so far, however deep; what they start later is added as it starts (`read_line`).
-    let mut wanted = HashSet::from([std::process::id()]);
-    let mut below: Vec<u32> = attach.into_iter().collect();
-    while let Some(pid) = below.pop() {
-        if wanted.insert(pid) {
-            below.extend(children(pid));
+    // has started so far, however deep; what they start later is added as it starts (`read_line`). The walk is made
+    // again once the events come, for what was started while the reader got going.
+    let wanted = Arc::new(Mutex::new(HashSet::from([std::process::id()])));
+    let walk = || {
+        let mut wanted = wanted.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (mut below, mut seen): (Vec<u32>, HashSet<u32>) = (attach.into_iter().collect(), HashSet::new());
+        while let Some(pid) = below.pop() {
+            if seen.insert(pid) {
+                wanted.insert(pid);
+                below.extend(children(pid));
+            }
         }
-    }
-    let wanted = Arc::new(Mutex::new(wanted));
+    };
+    walk();
     let events = if has_root() {
         let ready = Events::start(wanted.clone()).and_then(|events| {
             if !events.settle(Duration::from_secs(8), |_| {})? {
                 return Err(io::Error::other("none of the system's events arrived in time"));
             }
+            walk();
             Ok(events)
         });
         match ready {
