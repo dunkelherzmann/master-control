@@ -287,3 +287,7 @@ marked *found in testing*.
   - [x] Windows
 - [x] **`scripts/mutants.sh` ran outside the Mac's slot with no memory limit** (*found in review* 2026-12-05: a mutation run beside other heavy runs could take the Mac past its memory budget). It now takes the slot five mutants at a time and queues again after each chunk, runs one job and kills any of its processes above 4 GB.
   - [x] Mac
+- [ ] **`marked_version` in `core/src/lib.rs` has no test** (*found in testing* 2026-12-05): a mutation run (`scripts/mutants.sh -f core/src/lib.rs`) missed both its mutants, so nothing notices it returning an empty or wrong version. `scripts/release.sh` looks for that mark in the built files, so a test that it holds the version between its mark and end would catch them.
+  - [ ] Mac
+  - [ ] Linux
+  - [ ] Windows
