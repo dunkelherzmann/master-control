@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("./mutants.sh", import.meta.url));
@@ -28,6 +28,20 @@ while [ $# -gt 0 ]; do
     shift
 done
 echo "run $shard baseline=\${skip:-run} source=$(cat src.rs)" >>"$LOG"
+if [ -n "$WATCH" ]; then
+    # A process of this run's copy and one of a sibling worktree "<repo>-x"'s copy, both above a cap of 0 GB.
+    repo=$(basename "$WORKTREE")
+    for name in cargo-mutants-$repo-Ab12Cd.tmp cargo-mutants-$repo-x-Ab12Cd.tmp; do
+        mkdir -p "$WATCH/$name"
+        echo 'while :; do sleep 1; done' >"$WATCH/$name/hog"
+    done
+    sh "$WATCH/cargo-mutants-$repo-Ab12Cd.tmp/hog" & own=$!
+    sh "$WATCH/cargo-mutants-$repo-x-Ab12Cd.tmp/hog" & sibling=$!
+    sleep 3
+    if kill -0 $own 2>/dev/null; then echo "own alive" >>"$LOG"; kill -9 $own; else echo "own killed" >>"$LOG"; fi
+    if kill -0 $sibling 2>/dev/null; then echo "sibling alive" >>"$LOG"; kill -9 $sibling; else echo "sibling killed" >>"$LOG"; fi
+fi
+[ -n "$KILLTOP" ] && kill -KILL "$(cat "$WORKTREE/.build/mutants/run.pid")"
 echo edited >"$WORKTREE/src.rs"
 [ -n "$diff" ] && echo "diff $(grep -c '^+original' "$diff")" >>"$LOG"
 if [ -n "$SECOND" ] && [ "\${shard%/*}" = 0 ]; then
@@ -58,15 +72,22 @@ exit $code
 const slot = `import os, subprocess, sys
 log = os.environ["LOG"]
 open(log, "a").write("take %s\\n" % sys.argv[sys.argv.index("--who") + 1])
+if os.environ.get("ORPHAN"):  # the script is force-killed while this chunk still waits for the slot
+    import signal, time
+    os.kill(os.getppid(), signal.SIGKILL)
+    time.sleep(0.5)
 code = subprocess.call(sys.argv[sys.argv.index("--") + 1:])
 open(log, "a").write("release\\n")
 sys.exit(code)
 `;
 
-function mutants(count, { withSlot = true, branch = false, env = {} } = {}) {
+function mutants(count, { withSlot = true, branch = false, env = {}, then = null, before = () => {} } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mc-mutants-test-"));
     try {
-        const repo = path.join(dir, "repo"), home = path.join(dir, "home"), log = path.join(dir, "log");
+        // Named after its own temporary folder: a watchdog test running at the same time elsewhere must not match it.
+        const repo = path.join(dir, path.basename(dir)), home = path.join(dir, "home"), log = path.join(dir, "log"), tmp = path.join(dir, "tmp");
+        fs.mkdirSync(tmp);
+        before(tmp);
         const write = (file, text, mode) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text, { mode }); };
         write(path.join(repo, "scripts/mutants.sh"), fs.readFileSync(script));
         write(path.join(repo, "src.rs"), "original\n");
@@ -81,12 +102,18 @@ function mutants(count, { withSlot = true, branch = false, env = {} } = {}) {
             git("add", ".gitignore", "src.rs", "scripts/mutants.sh"); git("commit", "-qm", "base"); git("branch", "base");
             write(path.join(repo, "src.rs"), "original\n"); git("commit", "-qam", "change");
         }
-        const clean = { ...process.env, HOME: home, LOG: log, MUTANTS: String(count), WORKTREE: repo, FAIL_SHARD: "", SECOND: "", STOP: "", MUTANTS_BASE: "base", ...env };
+        const clean = { ...process.env, HOME: home, LOG: log, TMPDIR: tmp, MUTANTS: String(count), WORKTREE: repo, FAIL_SHARD: "", SECOND: "", STOP: "", ORPHAN: "", WATCH: "", KILLTOP: "", MUTANTS_BASE: "base", ...env };
         for (const name of ["SLOT_HELD", "MUTANTS_CHUNK", "MUTANTS_JOBS"]) if (!(name in env)) delete clean[name];
-        const run = spawnSync("sh", [path.join(repo, "scripts/mutants.sh"), ...(branch ? [] : ["--all"])], { encoding: "utf8", env: clean });
+        const start = (vars) => spawnSync("sh", [path.join(repo, "scripts/mutants.sh"), ...(branch ? [] : ["--all"])], { encoding: "utf8", env: vars });
+        const snapshots = () => fs.readdirSync(tmp).filter((name) => name.startsWith("mc-mutants.")).sort();
+        const run = start(clean);
+        const left = snapshots();
+        const again = then && start({ ...clean, ...then });
         const read = (file) => { try { return fs.readFileSync(file, "utf8").trim().split("\n"); } catch { return []; } };
         return {
-            status: run.status, out: run.stdout + run.stderr, log: read(log),
+            name: path.basename(repo), status: run.status, out: run.stdout + run.stderr, log: read(log), left,
+            againStatus: again?.status, againLeft: then ? snapshots() : undefined,
+            memory: read(path.join(repo, ".build/mutants/memory.log")),
             caught: read(path.join(repo, ".build/mutants/mutants.out/caught.txt")),
             missed: read(path.join(repo, ".build/mutants/mutants.out/missed.txt")),
         };
@@ -147,4 +174,72 @@ test("a stopped single run leaves what it found in mutants.out", posix, () => {
     const r = mutants(12, { env: { SLOT_HELD: "1", STOP: "1" } });
     assert.notEqual(r.status, 0, r.out);
     assert.deepEqual(r.missed, ["m0"]);
+});
+
+test("a chunk still queued when the script is force-killed never runs", posix, () => {
+    const r = mutants(12, { env: { ORPHAN: "1" } });
+    assert.deepEqual(r.log.filter((l) => l.startsWith("run ")), [], r.log.join("\n"));
+});
+
+test("MUTANTS_OUT moves the results", posix, () => {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), "mc-mutants-out-"));
+    try {
+        const r = mutants(4, { env: { MUTANTS_OUT: out } });
+        assert.equal(r.status, 0, r.out);
+        assert.equal(r.caught.length + r.missed.length, 0);
+        assert.ok(fs.existsSync(path.join(out, "mutants.out/caught.txt")));
+    } finally {
+        fs.rmSync(out, { recursive: true, force: true });
+    }
+});
+
+test("a relative MUTANTS_OUT keeps the results", posix, () => {
+    const name = "mc-mutants-rel-" + process.pid;
+    const out = path.join(process.cwd(), name);
+    try {
+        const r = mutants(4, { env: { MUTANTS_OUT: name } });
+        assert.equal(r.status, 0, r.out);
+        assert.match(r.out, /2 caught, 2 missed/, r.out);
+    } finally {
+        fs.rmSync(out, { recursive: true, force: true });
+    }
+});
+
+test("the memory watchdog kills only this run's copies, not a sibling worktree's that shares the name's start", posix, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mc-mutants-watch-"));
+    try {
+        const r = mutants(3, { env: { SLOT_HELD: "1", WATCH: dir, MUTANTS_MEM_GB: "0" } });
+        assert.equal(r.status, 0, r.out);
+        assert.deepEqual(r.log.filter((l) => l.startsWith("own ") || l.startsWith("sibling ")), ["own killed", "sibling alive"], r.log.join("\n"));
+        assert.ok(r.memory.some((l) => l.includes(`cargo-mutants-${r.name}-Ab12Cd.tmp`)), r.memory.join("\n"));
+        assert.ok(!r.memory.some((l) => l.includes(`cargo-mutants-${r.name}-x-`)), r.memory.join("\n"));
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("the next run removes the snapshot a killed run left behind, and leaves a live run's and other folders alone", posix, () => {
+    const live = `mc-mutants.${process.pid}.Ab12Cd`, other = "mc-mutants.backup.d";
+    const r = mutants(12, { env: { KILLTOP: "1" }, then: { KILLTOP: "" }, before: (tmp) => { fs.mkdirSync(path.join(tmp, live)); fs.mkdirSync(path.join(tmp, other)); } });
+    assert.equal(r.left.length, 3, r.left.join(" "));
+    assert.equal(r.againStatus, 0);
+    assert.deepEqual(r.againLeft, [live, other]);
+});
+
+test("a snapshot whose run has gone but a chunk still uses is left alone", posix, () => {
+    // 99999 is above the Mac's highest pid, so its run is gone; the chunk left running from it still reads the copy.
+    const used = "mc-mutants.99999.Ab12Cd";
+    let chunk;
+    try {
+        const r = mutants(3, { env: { SLOT_HELD: "1" }, before: (tmp) => {
+            const hog = path.join(tmp, used, "repo/scripts/mutants.sh");
+            fs.mkdirSync(path.dirname(hog), { recursive: true });
+            fs.writeFileSync(hog, "while :; do sleep 1; done\n");
+            chunk = spawn("sh", [hog], { stdio: "ignore" });
+        } });
+        assert.equal(r.status, 0, r.out);
+        assert.deepEqual(r.left, [used]);
+    } finally {
+        chunk?.kill("SIGKILL");
+    }
 });
