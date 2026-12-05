@@ -305,3 +305,5 @@ marked *found in testing*.
   - [x] Mac
 - [x] **Two of `mutants.sh`'s tests don't hold what they say** (*found in review* 2026-12-05, herbs-download-manager#129's Reviewer and Adversary, fixed there in herbs-download-manager#130). The watchdog test's stand-in `ps` marks any command naming a hog file as oversized, so a `dirname` or `cat` of one could be killed and fail the test now and then. The `COLUMNS` test passes on the Mac without the fix. The stand-in now marks only a shell running a hog, and cuts at `COLUMNS` without `-ww`, so the test fails on the Mac without the fix.
   - [x] Mac
+- [ ] 2026-12-05 (Windows, *found in testing*): **A Windows observation test failed once in a whole check** (`scripts/check.sh` on e6a946f, a change to scripts only). `file_activity_is_recorded_in_order_with_its_details` panicked at `agent\tests\common\mod.rs:56` and passed in the Windows rerun on the same commit. The same check's first run failed the Mac's `a_program_with_a_sandbox_of_its_own_is_watched_from_outside` (the open entry of 2026-11-26). Not looked into yet.
+  - [ ] Windows
