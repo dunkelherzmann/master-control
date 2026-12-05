@@ -189,7 +189,7 @@ marked *found in testing*.
   (`a_killed_recorders_trace_session_is_stopped_by_the_next_one`), and waits up to 30 s for a free place (#47; installed as 0.2.116 on all three, 2026-11-28).
   Sessions in the old lowercase spelling (`master-control-*`) aren't ours to stop: no code here makes that name.
 
-- [ ] 2026-11-26: **Two Mac observation tests fail under a full parallel run** (macOS; *found in testing*).
+- [x] 2026-11-26: **Two Mac observation tests fail under a full parallel run** (macOS; *found in testing*).
   `a_running_program_is_followed_and_left_running` and `file_activity_is_recorded_in_order` failed twice in a
   whole `cargo test -p mc-agent` run and passed every time `--test observe_macos` ran alone (four runs, on
   `main` and on this branch): timing under load, not a change in what is recorded. 2026-11-28: the attach test
@@ -200,6 +200,19 @@ marked *found in testing*.
   a password)", and the fallback to sandbox reports. The message doesn't prove that: `observe/mac.rs` says it whenever
   `eslogger` gives no events, and the real error goes only to the session's `observe-run` log, which the test deletes.
   Next: put that error in the answer, so the next failure names its cause.
+  2026-12-05: with the error in the answer (`source_error` in the state; the refusals of `attach` and `self_sandboxed`
+  now name it too), it was "none of the system's events arrived in time". **Cause (the app):** a session knows
+  `eslogger` is delivering when the start of a marker program (`/usr/bin/true`) comes through; it started a new
+  marker every 300 ms and waited only for the newest. On a busy machine the events come more than 300 ms late, so
+  each marker's start arrived after a newer one had replaced it and none ever counted; after 8 s the session fell back
+  to the sandbox's reports (or refused). The sandbox log's start had the same wait. Also, each session's reader parsed
+  every process's events on the machine, which a test build can't keep up with while many sessions run (32 MB/s of
+  JSON a core in a debug build, against about 13 MB/s per session from a quiet Mac). **Fixed** (#PR): any marker started so
+  far counts (`await_marker`, for both sources: `a_marker_that_arrives_after_newer_ones_were_started_still_counts`), and
+  a line is parsed only when it names the session's processes or a process starting or ending; other lines give only
+  their number and time (`read_line`). Proof: with two to four programs opening files in a loop beside the twelve Mac
+  observation tests, the three that start a session failed at their start in every run before (3 of 3) and in none
+  of 10 after; the attach test then still failed later, waiting for its target's end (the next entry).
 
 - [x] 2026-11-27: **`click` and `key` with a window answer `focus_refused` for an app that is in front** (macOS;
   *found in testing*). Testing Herb's DM, `click` with `element`/`window` and `key` with `window` were refused for
@@ -309,3 +322,12 @@ marked *found in testing*.
   - [x] Windows
 - [x] **A re-run of `scripts/check.sh` loses the failed run's log** (*found in testing* 2026-12-05, master-control#67, whose first Windows panic was lost this way; fixed first in herbs-download-manager#134). Every run writes `.build/check/<machine>.log` afresh, so the log of a failed machine is gone once the check runs again. A failed log is now also copied to `.build/check/failed/<machine>-<YYYYMMDD-HHMMSS>-<commit>.log` (`scripts/keep-failed-log.sh`, the newest ten a machine kept), and its failure line names that copy.
   - [x] Mac
+
+- [ ] 2026-12-05 (Mac, *found in testing*): **Mac sessions can't be stopped in time while the machine makes file events
+  faster than `eslogger` writes them.** With two programs opening a file in a loop beside the twelve Mac observation
+  tests (each session runs its own `eslogger`), `stopping_a_session_stops_the_target_and_what_it_started`,
+  `a_session_stopped_at_once_says_its_target_was_killed` and `a_running_program_is_followed_and_left_running` failed in
+  every run: a session ends only once the system's events have caught up with the target's end, and they fall further
+  behind every second, past `observe_stop`'s 15 s. Not seen in normal runs. One `eslogger` shared by every session on
+  the machine would cut the load to a twelfth.
+  - [ ] Mac
