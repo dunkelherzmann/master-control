@@ -285,3 +285,5 @@ marked *found in testing*.
 - [x] 2026-12-01 (Linux, Windows): **The test run deletes the machine's real polkit rule** (*found in testing*, after the install of 0.2.154), and on Windows changed its firewall. Cleanup didn't obey `MC_NO_SYSTEM_SETUP`, as Start does, so the tests deleted Linux's polkit rule (seen in its journal at every `check.sh` since 2026-11-30), and on Windows they added and removed the pairing firewall rule. Both obey it now; tests with stand-ins for `sudo`, and the firewall read before and after, hold it. #60
   - [x] Linux
   - [x] Windows
+- [x] **`scripts/mutants.sh` ran outside the Mac's slot with no memory limit** (*found in review* 2026-12-05: a mutation run beside other heavy runs could take the Mac past its memory budget). It now takes the slot five mutants at a time and queues again after each chunk, runs one job and kills any of its processes above 4 GB.
+  - [x] Mac
