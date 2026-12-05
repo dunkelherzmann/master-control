@@ -111,7 +111,7 @@ fn file_activity_is_recorded_in_order() {
     assert_eq!((&verdict["state"], &verdict["exit_code"], &verdict["verdict"]), (&json!("exited"), &json!(0), &json!("ok")));
     let events = s.events(session, json!({"class": "file", "subject": s.folder.to_str().unwrap()}));
     let seen: Vec<(&str, &str)> = events.iter().map(|event| (event["op"].as_str().unwrap(), event["subject"].as_str().unwrap())).collect();
-    assert_eq!(verdict["source"], if by_events() { "system events" } else { "sandbox reports" });
+    assert_eq!(verdict["source"], if by_events() { "system events" } else { "sandbox reports" }, "{verdict}");
     let wanted = if by_events() {
         assert_eq!(events.iter().find(|event| event["op"] == "rename").unwrap()["args"]["to"], b.as_str());
         vec![("write", &a), ("read", &a), ("write", &a), ("rename", &a), ("create_dir", &folder), ("delete", &b)]

@@ -23,6 +23,7 @@ use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -130,6 +131,49 @@ fn parse_event(line: &str) -> Option<Kernel> {
         body,
         number: entry["global_seq_num"].as_u64().unwrap_or(0),
     })
+}
+
+/// The numbers that follow `key` in a line (`"pid":` → every pid it names), found without parsing it.
+fn numbers_after<'a>(line: &'a str, key: &'a str) -> impl Iterator<Item = u64> + 'a {
+    line.match_indices(key).filter_map(move |(at, _)| {
+        let rest = &line[at + key.len()..];
+        rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())].parse().ok()
+    })
+}
+
+/// Reads one line of `eslogger`, which tells of every process on the machine: more than a test build can parse
+/// while the machine is busy, so a session fell behind and its events came too late (bugs.md, 2026-11-26). A line
+/// is parsed only when it names a wanted process (as the one acting, its parent or a child it made) or tells of a
+/// process starting or ending; of every other line only its number and time are taken, by which the recorder counts
+/// lost events and orders the sandbox's reports. `wanted` grows with what a wanted process starts and loses what
+/// ends.
+fn read_line(line: &str, wanted: &mut HashSet<u32>) -> Option<Kernel> {
+    let process_event = ["fork", "exec", "exit"].iter().any(|kind| line.contains(&format!(r#""event":{{"{kind}":"#)));
+    let named = numbers_after(line, r#""pid":"#).any(|pid| u32::try_from(pid).is_ok_and(|pid| wanted.contains(&pid)));
+    if !process_event && !named {
+        let number = numbers_after(line, r#""global_seq_num":"#).next();
+        let time = line.split_once(r#""time":""#).and_then(|(_, rest)| rest.split_once('"')).and_then(|(time, _)| parse_time(&time.replace('T', " ").replace('Z', "+0000")));
+        if let (Some(number), Some(time_ns)) = (number, time) {
+            return Some(Kernel { time_ns, pid: 0, tid: 0, kind: String::new(), body: Value::Null, number });
+        }
+    }
+    let event = parse_event(line)?;
+    match event.kind.as_str() {
+        "fork" if wanted.contains(&event.pid) => {
+            if let Some(child) = event.body["child"]["audit_token"]["pid"].as_u64() {
+                wanted.insert(child as u32);
+            }
+        }
+        // A program started with posix_spawn has no fork event: it is wanted when its parent is.
+        "exec" if named => {
+            wanted.insert(event.pid);
+        }
+        "exit" => {
+            wanted.remove(&event.pid);
+        }
+        _ => {}
+    }
+    Some(event)
 }
 
 /// A file as an event names it: one that exists, or a name in a folder for one about to.
@@ -848,7 +892,8 @@ struct Events {
 }
 
 impl Events {
-    fn start() -> io::Result<Events> {
+    /// Starts reading the system's events; only those about the `wanted` processes are read in full (`read_line`).
+    fn start(wanted: Arc<Mutex<HashSet<u32>>>) -> io::Result<Events> {
         use std::os::unix::process::CommandExt;
         // A process group of its own: eslogger leaves out what its own group does, and the target must not be in it.
         let mut child = Command::new("sudo").args(["-n", "/usr/bin/eslogger"]).args(EVENT_TYPES).stdin(Stdio::null()).stdout(Stdio::piped()).process_group(0).spawn()?;
@@ -856,7 +901,8 @@ impl Events {
         let (sender, events) = mpsc::channel();
         std::thread::spawn(move || {
             for line in BufReader::new(output).lines().map_while(Result::ok) {
-                if let Some(event) = parse_event(&line) {
+                let read = read_line(&line, &mut wanted.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+                if let Some(event) = read {
                     if sender.send(event).is_err() {
                         break;
                     }
@@ -866,21 +912,16 @@ impl Events {
         Ok(Events { child, events })
     }
 
-    /// Starts a program that does nothing and waits for the event of its start: everything before it has arrived
-    /// by then. Events that come first are handed to `each`. False when the event didn't come in time.
-    fn settle(&self, wait: Duration, mut each: impl FnMut(Kernel)) -> io::Result<bool> {
-        let mut child = Command::new("/usr/bin/true").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
-        let pid = child.id();
-        child.wait()?;
-        let until = Instant::now() + wait;
-        loop {
-            match self.events.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                Ok(event) if event.kind == "exec" && event.pid == pid => return Ok(true),
-                Ok(event) => each(event),
-                Err(RecvTimeoutError::Timeout) => return Ok(false),
-                Err(RecvTimeoutError::Disconnected) => return Err(io::Error::other("the system's event reader ended")),
-            }
-        }
+    /// Starts programs that do nothing and waits for the event of one's start: everything before it has arrived
+    /// by then. Events that come first are handed to `each`. False when none came in time.
+    fn settle(&self, wait: Duration, each: impl FnMut(Kernel)) -> io::Result<bool> {
+        let start = || {
+            let mut child = Command::new("/usr/bin/true").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+            child.wait()?;
+            Ok(child.id())
+        };
+        await_marker(&self.events, wait, MARKER_EVERY, start, |event, markers| event.kind == "exec" && markers.contains(&event.pid), each)
+            .map_err(|error| if error.kind() == io::ErrorKind::BrokenPipe { io::Error::other("the system's event reader ended") } else { error })
     }
 }
 
@@ -924,21 +965,43 @@ fn marker() -> io::Result<u32> {
 /// delivering, and nothing may be started before it does.
 fn start_log(ignored: &mut HashSet<u32>) -> Result<Log, String> {
     let log = Log::start().map_err(|error| format!("the system log couldn't be read: {error}"))?;
-    let deadline = Instant::now() + Duration::from_secs(8);
-    loop {
-        let pid = marker().map_err(|error| error.to_string())?;
+    let start = || {
+        let pid = marker()?;
         ignored.insert(pid);
-        let until = Instant::now() + Duration::from_millis(300);
+        Ok(pid)
+    };
+    match await_marker(&log.reports, Duration::from_secs(8), MARKER_EVERY, start, |report, markers| markers.contains(&report.pid), |_| {}) {
+        Ok(true) => Ok(log),
+        Ok(false) => Err("the system log delivered none of the sandbox's reports in time".into()),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Err("the system log stopped; reading it needs an administrator account".into()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// How often a new marker is started while none has come through.
+const MARKER_EVERY: Duration = Duration::from_millis(300);
+
+/// Starts a marker program now and every `every` until what `events` brings shows one of them (`is_marker`, given
+/// every marker started so far), or `wait` has passed; what comes before is handed to `each`. When a marker comes
+/// through, everything before its start has. Any marker counts, not only the newest: on a busy machine the events
+/// come more than `every` late, and waiting for the newest alone never ended (bugs.md, 2026-11-26). An error of
+/// kind `BrokenPipe` means the source ended.
+fn await_marker<T>(events: &Receiver<T>, wait: Duration, every: Duration, mut start: impl FnMut() -> io::Result<u32>, is_marker: impl Fn(&T, &HashSet<u32>) -> bool, mut each: impl FnMut(T)) -> io::Result<bool> {
+    let until = Instant::now() + wait;
+    let mut markers = HashSet::new();
+    loop {
+        markers.insert(start()?);
+        let next = (Instant::now() + every).min(until);
         loop {
-            match log.reports.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                Ok(report) if report.pid == pid => return Ok(log),
-                Ok(_) => {}
+            match events.recv_timeout(next.saturating_duration_since(Instant::now())) {
+                Ok(event) if is_marker(&event, &markers) => return Ok(true),
+                Ok(event) => each(event),
                 Err(RecvTimeoutError::Timeout) => break,
-                Err(RecvTimeoutError::Disconnected) => return Err("the system log stopped; reading it needs an administrator account".into()),
+                Err(RecvTimeoutError::Disconnected) => return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the source ended")),
             }
         }
-        if Instant::now() > deadline {
-            return Err("the system log delivered none of the sandbox's reports in time".into());
+        if Instant::now() >= until {
+            return Ok(false);
         }
     }
 }
@@ -990,13 +1053,14 @@ pub fn run(directory: &Path) -> io::Result<()> {
     let caught: Option<Receiver<(u32, Vec<String>)>> = None;
     // With admin rights the system's own events are the source; without, or when they don't come, the sandbox's
     // reports are.
+    // Why the system's events aren't the source although this user may become root: told in the answer.
+    let mut events_error = None;
+    // This process (what it starts: the target, the markers) and a program followed from outside.
+    let wanted = Arc::new(Mutex::new(HashSet::from_iter([std::process::id()].into_iter().chain(attach))));
     let events = if has_root() {
-        let ready = Events::start().and_then(|events| {
-            let deadline = Instant::now() + Duration::from_secs(8);
-            while !events.settle(Duration::from_millis(300), |_| {})? {
-                if Instant::now() > deadline {
-                    return Err(io::Error::other("none of the system's events arrived in time"));
-                }
+        let ready = Events::start(wanted.clone()).and_then(|events| {
+            if !events.settle(Duration::from_secs(8), |_| {})? {
+                return Err(io::Error::other("none of the system's events arrived in time"));
             }
             Ok(events)
         });
@@ -1004,6 +1068,7 @@ pub fn run(directory: &Path) -> io::Result<()> {
             Ok(events) => Some(events),
             Err(error) => {
                 eprintln!("observe-run: the system's events can't be read ({error}); using the sandbox's reports");
+                events_error = Some(format!("the system's events couldn't be read: {error}"));
                 None
             }
         }
@@ -1011,10 +1076,10 @@ pub fn run(directory: &Path) -> io::Result<()> {
         None
     };
     if events.is_none() && attach.is_some() {
-        return failed("following a program that is already running needs admin rights on macOS (sudo without a password)".into());
+        return failed(events_error.clone().unwrap_or_else(|| "following a program that is already running needs admin rights on macOS (sudo without a password)".into()));
     }
     if events.is_none() && request.self_sandboxed {
-        return failed("a program with a sandbox of its own can only be watched with admin rights on macOS (sudo without a password)".into());
+        return failed(events_error.clone().unwrap_or_else(|| "a program with a sandbox of its own can only be watched with admin rights on macOS (sudo without a password)".into()));
     }
     let mut ignored = HashSet::new();
     // A sandbox can only be put around a program as it starts: one that is already running is watched from
@@ -1270,6 +1335,9 @@ pub fn run(directory: &Path) -> io::Result<()> {
     if recorder.by_events {
         state["events_lost"] = json!(recorder.lost);
     }
+    if let Some(error) = events_error {
+        state["source_error"] = json!(error);
+    }
     if attach.is_some() {
         state["attached"] = json!(true);
     }
@@ -1307,6 +1375,70 @@ mod tests {
         assert_eq!(parse_time("1970-01-01 01:00:01.5+0100"), Some(1_500_000_000));
         assert_eq!(parse_time("2024-02-29 23:59:59.000001-0800"), Some(1_709_279_999_000_001_000));
         assert_eq!(parse_time("not a time"), None);
+    }
+
+    #[test]
+    fn a_marker_that_arrives_after_newer_ones_were_started_still_counts() {
+        // Events run 700 ms behind, longer than the wait between markers: the first marker's event comes when
+        // the third has been started.
+        let (sender, events) = mpsc::channel();
+        let mut next = 0;
+        let start = || {
+            next += 1;
+            let (sender, pid) = (sender.clone(), next);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(700));
+                let _ = sender.send(pid);
+            });
+            Ok(pid)
+        };
+        let mut before = Vec::new();
+        let arrived = await_marker(&events, Duration::from_secs(3), Duration::from_millis(300), start, |pid, markers| markers.contains(pid), |other| before.push(other));
+        assert!(arrived.unwrap());
+        assert!(before.is_empty(), "{before:?}");
+        // None comes: false at the end of the wait. A reader that ended: an error.
+        let (_quiet, nothing) = mpsc::channel::<u32>();
+        assert!(!await_marker(&nothing, Duration::from_millis(400), Duration::from_millis(100), || Ok(1), |pid, markers| markers.contains(pid), |_| {}).unwrap());
+        let (gone, ended) = mpsc::channel::<u32>();
+        drop(gone);
+        assert!(await_marker(&ended, Duration::from_secs(1), Duration::from_millis(100), || Ok(1), |pid, markers| markers.contains(pid), |_| {}).is_err());
+    }
+
+    /// An event as `eslogger` writes it, cut to the fields the reader uses: `who` did `kind`, `parent` started it.
+    fn es_line(number: u64, kind: &str, body: &str, who: u32, parent: u32) -> String {
+        format!(
+            r#"{{"event":{{"{kind}":{body}}},"time":"2026-12-05T21:31:04.082785130Z","thread":{{"thread_id":77}},"seq_num":0,"process":{{"audit_token":{{"euid":0,"pid":{who},"ruid":0}},"ppid":{parent},"parent_audit_token":{{"pid":{parent}}},"executable":{{"path":"\/bin\/x"}}}},"global_seq_num":{number}}}"#
+        )
+    }
+
+    #[test]
+    fn lines_of_other_processes_keep_only_their_number_and_time() {
+        let mut wanted = HashSet::from([10]);
+        let open = es_line(7, "open", r#"{"fflag":1,"file":{"path":"\/etc\/hosts"}}"#, 500, 1);
+        let other = read_line(&open, &mut wanted).unwrap();
+        let full = parse_event(&open).unwrap();
+        assert_eq!((other.number, other.time_ns), (full.number, full.time_ns));
+        assert_eq!((other.pid, other.kind.as_str(), &other.body), (0, "", &Value::Null), "not read in full");
+        let ours = read_line(&es_line(8, "open", r#"{"fflag":1,"file":{"path":"\/etc\/hosts"}}"#, 10, 1), &mut wanted).unwrap();
+        assert_eq!((ours.pid, ours.kind.as_str(), ours.number, ours.tid), (10, "open", 8, 77));
+        assert_eq!(ours.body["file"]["path"], "/etc/hosts");
+        // A line the quick reading can't place is read in full.
+        assert_eq!(read_line(&open.replace(r#""global_seq_num":7"#, r#""global_seq_num":"x""#), &mut wanted).unwrap().pid, 500);
+    }
+
+    #[test]
+    fn what_a_wanted_process_starts_is_wanted_until_it_ends() {
+        let mut wanted = HashSet::from([10]);
+        // Process events are always read in full, whoever they are about.
+        assert_eq!(read_line(&es_line(1, "exec", r#"{"args":["x"],"target":{"executable":{"path":"\/bin\/x"}}}"#, 600, 1), &mut wanted).unwrap().pid, 600);
+        assert_eq!(wanted, HashSet::from([10]), "a start under another parent isn't ours");
+        read_line(&es_line(2, "fork", r#"{"child":{"audit_token":{"pid":11}}}"#, 10, 1), &mut wanted).unwrap();
+        // Started without a fork event of its own (posix_spawn): its parent is ours.
+        read_line(&es_line(3, "exec", r#"{"args":["y"],"target":{"executable":{"path":"\/bin\/y"}}}"#, 12, 10), &mut wanted).unwrap();
+        assert_eq!(wanted, HashSet::from([10, 11, 12]));
+        assert_eq!(read_line(&es_line(4, "open", r#"{"fflag":1,"file":{"path":"\/a"}}"#, 12, 10), &mut wanted).unwrap().kind, "open");
+        read_line(&es_line(5, "exit", r#"{"stat":0}"#, 11, 10), &mut wanted).unwrap();
+        assert_eq!(wanted, HashSet::from([10, 12]), "a process that ended isn't wanted: its number may come back");
     }
 
     #[test]
