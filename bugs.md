@@ -207,7 +207,7 @@ marked *found in testing*.
   each marker's start arrived after a newer one had replaced it and none ever counted; after 8 s the session fell back
   to the sandbox's reports (or refused). The sandbox log's start had the same wait. Also, each session's reader parsed
   every process's events on the machine, which a test build can't keep up with while many sessions run (32 MB/s of
-  JSON a core in a debug build, against about 13 MB/s per session from a quiet Mac). **Fixed** (#PR): any marker started so
+  JSON a core in a debug build, against about 13 MB/s per session from a quiet Mac). **Fixed** (#69): any marker started so
   far counts (`await_marker`, for both sources: `a_marker_that_arrives_after_newer_ones_were_started_still_counts`), and
   a line is parsed only when it names the session's processes or a process starting or ending; other lines give only
   their number and time (`read_line`). Proof: with two to four programs opening files in a loop beside the twelve Mac
