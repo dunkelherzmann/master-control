@@ -37,6 +37,11 @@ use crate::{state, Agent};
 /// Whether sessions can be started on this kind of system.
 pub const BUILT_IN: bool = cfg!(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")));
 
+/// How long a Windows recorder waits for a free kernel trace session before it gives up (Windows runs only a few at
+/// once). Starting an observation waits that long and then some for the tracer to start the target.
+pub const PLACE_WAIT: Duration = Duration::from_secs(30);
+const START_WAIT: Duration = Duration::from_secs(PLACE_WAIT.as_secs() + 15);
+
 /// What a session is asked to follow, as the agent hands it to the tracer.
 #[derive(Serialize, Deserialize)]
 pub struct Request {
@@ -273,12 +278,23 @@ pub fn observe_start(agent: &Agent, args: &Value) -> Result<Value, ToolError> {
     let session = Arc::new(Session { id, directory, command, started_ms: now_ms(), tracer: Mutex::new(tracer) });
     sessions.sessions.lock().unwrap().insert(id, session.clone());
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // A tracer that fails or dies says so at once (state), so the deadline only ends one that hangs.
+    let deadline = Instant::now() + START_WAIT;
     loop {
         let state = session.state();
         match state["state"].as_str() {
             Some("starting") if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-            Some("failed" | "lost" | "starting") => {
+            Some("starting") => {
+                // Hung: stopped here, so it can't start the target later with no one following it. One started
+                // through sudo can't be killed by us, but watches for the stop file.
+                let _ = fs::write(session.directory.join("stop"), b"");
+                let mut tracer = session.tracer.lock().unwrap();
+                if tracer.kill().is_ok() {
+                    let _ = tracer.wait();
+                }
+                return Err(ToolError::failed("the tracer didn't start the target in time".to_string()));
+            }
+            Some("failed" | "lost") => {
                 return Err(ToolError::failed(state["error"].as_str().unwrap_or("the tracer didn't start the target in time").to_string()));
             }
             _ => return Ok(session.describe()),
