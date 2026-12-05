@@ -29,13 +29,14 @@ while [ $# -gt 0 ]; do
 done
 echo "run $shard baseline=\${skip:-run} source=$(cat src.rs)" >>"$LOG"
 if [ -n "$WATCH" ]; then
-    # A process of this run's copy and one of a sibling worktree "repo-x"'s copy, both above a cap of 0 GB.
-    for name in cargo-mutants-repo-Ab12Cd.tmp cargo-mutants-repo-x-Ab12Cd.tmp; do
+    # A process of this run's copy and one of a sibling worktree "<repo>-x"'s copy, both above a cap of 0 GB.
+    repo=$(basename "$WORKTREE")
+    for name in cargo-mutants-$repo-Ab12Cd.tmp cargo-mutants-$repo-x-Ab12Cd.tmp; do
         mkdir -p "$WATCH/$name"
         echo 'while :; do sleep 1; done' >"$WATCH/$name/hog"
     done
-    sh "$WATCH/cargo-mutants-repo-Ab12Cd.tmp/hog" & own=$!
-    sh "$WATCH/cargo-mutants-repo-x-Ab12Cd.tmp/hog" & sibling=$!
+    sh "$WATCH/cargo-mutants-$repo-Ab12Cd.tmp/hog" & own=$!
+    sh "$WATCH/cargo-mutants-$repo-x-Ab12Cd.tmp/hog" & sibling=$!
     sleep 3
     if kill -0 $own 2>/dev/null; then echo "own alive" >>"$LOG"; kill -9 $own; else echo "own killed" >>"$LOG"; fi
     if kill -0 $sibling 2>/dev/null; then echo "sibling alive" >>"$LOG"; kill -9 $sibling; else echo "sibling killed" >>"$LOG"; fi
@@ -83,7 +84,8 @@ sys.exit(code)
 function mutants(count, { withSlot = true, branch = false, env = {}, then = null, before = () => {} } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mc-mutants-test-"));
     try {
-        const repo = path.join(dir, "repo"), home = path.join(dir, "home"), log = path.join(dir, "log"), tmp = path.join(dir, "tmp");
+        // Named after its own temporary folder: a watchdog test running at the same time elsewhere must not match it.
+        const repo = path.join(dir, path.basename(dir)), home = path.join(dir, "home"), log = path.join(dir, "log"), tmp = path.join(dir, "tmp");
         fs.mkdirSync(tmp);
         before(tmp);
         const write = (file, text, mode) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text, { mode }); };
@@ -109,7 +111,7 @@ function mutants(count, { withSlot = true, branch = false, env = {}, then = null
         const again = then && start({ ...clean, ...then });
         const read = (file) => { try { return fs.readFileSync(file, "utf8").trim().split("\n"); } catch { return []; } };
         return {
-            status: run.status, out: run.stdout + run.stderr, log: read(log), left,
+            name: path.basename(repo), status: run.status, out: run.stdout + run.stderr, log: read(log), left,
             againStatus: again?.status, againLeft: then ? snapshots() : undefined,
             memory: read(path.join(repo, ".build/mutants/memory.log")),
             caught: read(path.join(repo, ".build/mutants/mutants.out/caught.txt")),
@@ -209,8 +211,8 @@ test("the memory watchdog kills only this run's copies, not a sibling worktree's
         const r = mutants(3, { env: { SLOT_HELD: "1", WATCH: dir, MUTANTS_MEM_GB: "0" } });
         assert.equal(r.status, 0, r.out);
         assert.deepEqual(r.log.filter((l) => l.startsWith("own ") || l.startsWith("sibling ")), ["own killed", "sibling alive"], r.log.join("\n"));
-        assert.ok(r.memory.some((l) => l.includes("cargo-mutants-repo-Ab12Cd.tmp")), r.memory.join("\n"));
-        assert.ok(!r.memory.some((l) => l.includes("cargo-mutants-repo-x-")), r.memory.join("\n"));
+        assert.ok(r.memory.some((l) => l.includes(`cargo-mutants-${r.name}-Ab12Cd.tmp`)), r.memory.join("\n"));
+        assert.ok(!r.memory.some((l) => l.includes(`cargo-mutants-${r.name}-x-`)), r.memory.join("\n"));
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }
