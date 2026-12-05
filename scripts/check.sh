@@ -14,7 +14,9 @@
 # (`python3 ~/.agents/sync/agents.py tools --install`).
 #
 # Without -w, Linux and Windows test the last commit. Prints one line for security and one per machine and exits
-# non-zero if any failed. Logs go to .build/check/<machine>.log and security.log.
+# non-zero if any failed. Logs go to .build/check/<machine>.log and security.log, which the next run overwrites; a
+# failed one is also copied to .build/check/failed/<machine>-<YYYYMMDD-HHMMSS>-<commit>.log (the newest ten a machine),
+# and its failure line names that copy.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PATH="$ROOT/scripts:$PATH"  # mc-exec: the copy in this repository, so nothing beyond mctl is needed
@@ -65,7 +67,7 @@ esac
 for machine in $MACHINES; do
     case "$machine" in
     mac)
-        (scripts/place-test.sh 2>&1 && node --test scripts/mutants-test.mjs 2>&1 && cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets 2>&1
+        (scripts/place-test.sh 2>&1 && node --test scripts/mutants-test.mjs scripts/keep-failed-log-test.mjs 2>&1 && cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets 2>&1
          echo $? >"$LOGS/mac.status") >"$LOGS/mac.log" 2>&1 &
         ;;
     linux)
@@ -94,6 +96,9 @@ done
 wait
 rm -f "$TAR"
 
+# The next run overwrites a log: a failed one is also copied to .build/check/failed/ (scripts/keep-failed-log.sh, the
+# newest ten a machine), and its failure line names that copy.
+kept() { sh "$ROOT/scripts/keep-failed-log.sh" "$LOGS/$1.log" "$1" "$COMMIT" || echo "$LOGS/$1.log"; }
 failed=0
 if [ -f "$LOGS/security.status" ]; then
     code="$(cat "$LOGS/security.status")"
@@ -101,7 +106,7 @@ if [ -f "$LOGS/security.status" ]; then
         echo "security: passed (gitleaks, cargo audit, NOTICES) at $COMMIT"
     else
         failed=1
-        echo "security: FAILED (exit $code) at $COMMIT; see .build/check/security.log"
+        echo "security: FAILED (exit $code) at $COMMIT; see $(kept security)"
         grep -E 'leaks found|^(RuleID|File|Commit|Crate|ID):|^error|not found' "$LOGS/security.log" | head -12
     fi
 fi
@@ -110,12 +115,12 @@ for machine in $MACHINES; do
     passed="$(grep -E 'test result: ok' "$LOGS/$machine.log" | sed -E 's/.* ([0-9]+) passed.*/\1/' | paste -sd+ - | bc 2>/dev/null)"
     if [ "$code" = 0 ] && [ "${passed:-0}" -eq 0 ]; then
         failed=1
-        echo "$machine: FAILED (no test ran) at $COMMIT; see .build/check/$machine.log"
+        echo "$machine: FAILED (no test ran) at $COMMIT; see $(kept $machine)"
     elif [ "$code" = 0 ]; then
         echo "$machine: passed ($passed tests) at $COMMIT"
     else
         failed=1
-        echo "$machine: FAILED (exit $code) at $COMMIT; see .build/check/$machine.log"
+        echo "$machine: FAILED (exit $code) at $COMMIT; see $(kept $machine)"
         grep -E 'panicked|FAILED|^error|failed' "$LOGS/$machine.log" | head -12
     fi
 done
