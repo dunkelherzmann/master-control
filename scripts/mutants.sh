@@ -90,6 +90,7 @@ for old in "${TMPDIR:-/tmp}"/mc-mutants.*.*; do
     [ -d "$old" ] || continue
     owner="${old##*/mc-mutants.}"
     owner="${owner%%.*}"
+    case $owner in ""|*[!0-9]*) continue ;; esac # not a run's snapshot
     kill -0 "$owner" 2>/dev/null && continue
     ps -axo command= | OLD="$old/" awk 'index($0, ENVIRON["OLD"]) { found = 1 } END { exit !found }' && continue
     rm -rf "$old" 2>/dev/null

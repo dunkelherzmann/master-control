@@ -216,12 +216,12 @@ test("the memory watchdog kills only this run's copies, not a sibling worktree's
     }
 });
 
-test("the next run removes the snapshot a killed run left behind, and leaves a live run's alone", posix, () => {
-    const live = `mc-mutants.${process.pid}.Ab12Cd`;
-    const r = mutants(12, { env: { KILLTOP: "1" }, then: { KILLTOP: "" }, before: (tmp) => fs.mkdirSync(path.join(tmp, live)) });
-    assert.equal(r.left.length, 2, r.left.join(" "));
+test("the next run removes the snapshot a killed run left behind, and leaves a live run's and other folders alone", posix, () => {
+    const live = `mc-mutants.${process.pid}.Ab12Cd`, other = "mc-mutants.backup.d";
+    const r = mutants(12, { env: { KILLTOP: "1" }, then: { KILLTOP: "" }, before: (tmp) => { fs.mkdirSync(path.join(tmp, live)); fs.mkdirSync(path.join(tmp, other)); } });
+    assert.equal(r.left.length, 3, r.left.join(" "));
     assert.equal(r.againStatus, 0);
-    assert.deepEqual(r.againLeft, [live]);
+    assert.deepEqual(r.againLeft, [live, other]);
 });
 
 test("a snapshot whose run has gone but a chunk still uses is left alone", posix, () => {
