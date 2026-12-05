@@ -9,7 +9,7 @@
 #
 # MUTANTS_BASE and MUTANTS_JOBS override the base branch and the number of parallel jobs (1 unless set).
 # MUTANTS_MEM_GB (4) caps the memory of each build or test process of the run: a mutant can make a test allocate
-# without end, so a watchdog kills any process of this run's copies above it and logs it in
+# without end, so a watchdog kills any process the run started that goes above it and logs it in
 # .build/mutants/memory.log; a killed test counts as caught.
 # On Herbert's Mac the run takes the mac slot MUTANTS_CHUNK mutants at a time (5) and queues again after each chunk,
 # so whoever waits for the slot goes next instead of after the whole run. The chunks test a copy of the tree taken
@@ -23,10 +23,23 @@ PACKAGE="mc-core"
 PATH="$HOME/.cargo/bin:$PATH"
 cd "$ROOT" || exit 2
 
+# NAME VALUE LEAST: stops unless VALUE is a whole number, LEAST or more (no leading zero: the shell reads it as octal).
+whole() {
+    case $2 in
+        *[!0-9]*|0?*) ;;
+        *) [ "$2" -ge "$3" ] && return 0 ;;
+    esac
+    echo "mutants: $1 must be a whole number, $3 or more, not \"$2\""
+    exit 2
+}
+whole MUTANTS_MEM_GB "${MUTANTS_MEM_GB:-4}" 0
+whole MUTANTS_CHUNK "${MUTANTS_CHUNK:-5}" 1
+whole MUTANTS_JOBS "${MUTANTS_JOBS:-1}" 1
+
 # A chunk whose script was force-killed (its trap never ran) must not run on, or start once its slot comes.
 orphaned() { [ -n "${MUTANTS_OWNER:-}" ] && ! kill -0 "$MUTANTS_OWNER" 2>/dev/null; }
 
-# DIR ARGS...: one cargo-mutants run of this tree, results and logs in DIR, no process of it above the cap.
+# DIR ARGS...: one cargo-mutants run of this tree, results and logs in DIR, no process it starts above the cap.
 cargo_run() {
     dir=$1
     shift
@@ -39,25 +52,47 @@ cargo_run() {
     run=$!
     trap 'kill "$run" 2>/dev/null; wait "$run" 2>/dev/null; exit 143' INT TERM HUP
     cap=$(( ${MUTANTS_MEM_GB:-4} * 1048576 ))
-    # cargo-mutants copies the tree to $TMPDIR/cargo-mutants-<folder name>-<6 letters or digits>.tmp; only this run's
-    # copies are watched: the letters must run straight to .tmp, so a sibling worktree "<folder name>-x" isn't watched.
-    copy="/cargo-mutants-$(basename "$ROOT")-"
+    # The run's processes are those descended from it, whatever their commands name (a target folder outside the copy
+    # of the tree, a checkout elsewhere with the same folder name), and those left without their parent in a process
+    # group a descendant had (cargo-mutants gives each cargo it starts its own). The run's own group is also its
+    # caller's, so it isn't one of them; a group is forgotten once empty, so a reused number isn't taken for it.
+    groups=" "
     while kill -0 "$run" 2>/dev/null; do
         orphaned && kill "$run" 2>/dev/null
-        # The copy's name goes through the environment, so awk's own command line doesn't match it.
-        ps -axo pid=,rss=,command= | CAP="$cap" COPY="$copy" awk '
-            function ours(s,  i) {
-                while ((i = index(s, ENVIRON["COPY"])) > 0) {
-                    s = substr(s, i + length(ENVIRON["COPY"]))
-                    if (s ~ /^[A-Za-z0-9]+\.tmp(\/|[[:space:]]|$)/) return 1
+        seen="$(ps -axwwo pid=,ppid=,pgid=,rss=,command= | RUN="$run" GROUPS_SEEN="$groups" CAP="$cap" awk '
+            { parent[$1] = $2; group[$1] = $3; rss[$1] = $4; line[$1] = $0 }
+            END {
+                run = ENVIRON["RUN"]
+                if (!(run in parent)) exit # a failed listing: keep the groups known so far
+                n = split(ENVIRON["GROUPS_SEEN"], g, " ")
+                for (i = 1; i <= n; i++) known[g[i]] = 1
+                for (p in parent) {
+                    q = p
+                    for (depth = 0; depth < 64 && (q in parent) && q != run; depth++) q = parent[q]
+                    if (p != run && q == run) {
+                        ours[p] = 1
+                        if ((run in group) && group[p] != group[run] && group[p] > 1) known[group[p]] = 1
+                    }
                 }
-                return 0
-            }
-            $2 > ENVIRON["CAP"] + 0 && ours($0)' |
-            while read -r pid kb cmd; do
-                kill -9 "$pid" 2>/dev/null &&
-                    echo "$(date '+%H:%M:%S') killed $pid at $(( kb / 1048576 )) GB: $(echo "$cmd" | cut -c1-200)" >>"$dir/memory.log"
-            done
+                for (p in parent) if (group[p] in known) { ours[p] = 1; live[group[p]] = 1 }
+                kept = " "
+                for (i in live) kept = kept i " "
+                print "groups" kept
+                for (p in ours) if (rss[p] > ENVIRON["CAP"] + 0) {
+                    cmd = line[p]
+                    sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ +[0-9]+ +/, "", cmd)
+                    print p, rss[p], cmd
+                }
+            }')"
+        while read -r pid kb cmd; do
+            case $pid in
+                groups) groups=" $kb $cmd " ;;
+                ?*) kill -9 "$pid" 2>/dev/null &&
+                    echo "$(date '+%H:%M:%S') killed $pid at $(( kb / 1048576 )) GB: $(printf '%s' "$cmd" | cut -c1-200)" >>"$dir/memory.log" ;;
+            esac
+        done <<LIST
+$seen
+LIST
         sleep 1
     done
     wait "$run"
@@ -80,20 +115,30 @@ if ! cargo mutants --version >/dev/null 2>&1; then
     exit 2
 fi
 # Claimed before anything is written in $OUT: a second run must leave the first one's diff and results alone.
-if [ -f "$OUT/run.pid" ] && kill -0 "$(cat "$OUT/run.pid")" 2>/dev/null; then
-    echo "mutants: a run is already going in this worktree (pid $(cat "$OUT/run.pid")); wait for it or stop it"
+# The pid counts only while it is still this script: after a force-killed run another program can get the number.
+owner="$(cat "$OUT/run.pid" 2>/dev/null)"
+if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null && ps -ww -p "$owner" -o command= | grep -q 'mutants\.sh'; then
+    echo "mutants: a run is already going in this worktree (pid $owner); wait for it or stop it"
     exit 2
 fi
 echo $$ >"$OUT/run.pid"
 # A run killed with SIGKILL can't remove its snapshot (below): remove those whose run has gone and that nothing uses.
+in_use() { ps -axwwo command= | OLD="/${1##*/}/" awk 'index($0, ENVIRON["OLD"]) { found = 1 } END { exit !found }'; }
 for old in "${TMPDIR:-/tmp}"/mc-mutants.*.*; do
     [ -d "$old" ] || continue
     owner="${old##*/mc-mutants.}"
     owner="${owner%%.*}"
     case $owner in ""|*[!0-9]*) continue ;; esac # not a run's snapshot
     kill -0 "$owner" 2>/dev/null && continue
-    ps -axo command= | OLD="$old/" awk 'index($0, ENVIRON["OLD"]) { found = 1 } END { exit !found }' && continue
-    rm -rf "$old" 2>/dev/null
+    in_use "$old" || rm -rf "$old" 2>/dev/null
+done
+# Snapshots from before they carried a pid (mc-mutants.XXXXXX) don't say whose they are: one goes when it holds a copy
+# of the tree, is over a day old and nothing uses it.
+for old in "${TMPDIR:-/tmp}"/mc-mutants.??????; do
+    case ${old##*/mc-mutants.} in *[!A-Za-z0-9]*) continue ;; esac
+    for copy in "$old"/*/scripts/mutants.sh; do
+        [ -f "$copy" ] && [ -n "$(find "$old" -maxdepth 0 -mmin +1440)" ] && ! in_use "$old" && rm -rf "$old" 2>/dev/null
+    done
 done
 SNAPSHOT=""
 child=""

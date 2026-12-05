@@ -29,17 +29,21 @@ while [ $# -gt 0 ]; do
 done
 echo "run $shard baseline=\${skip:-run} source=$(cat src.rs)" >>"$LOG"
 if [ -n "$WATCH" ]; then
-    # A process of this run's copy and one of a sibling worktree "<repo>-x"'s copy, both above a cap of 0 GB.
-    repo=$(basename "$WORKTREE")
-    for name in cargo-mutants-$repo-Ab12Cd.tmp cargo-mutants-$repo-x-Ab12Cd.tmp; do
-        mkdir -p "$WATCH/$name"
-        echo 'while :; do sleep 1; done' >"$WATCH/$name/hog"
+    # Three oversized processes of this run: one in its copy of the tree, one built into a target folder outside it,
+    # and one left without its parent in a process group of its own (as cargo-mutants gives each cargo it starts).
+    copy="$WATCH/cargo-mutants-$(basename "$WORKTREE")-Ab12Cd.tmp"
+    for hog in "$copy/big" "$WATCH/target/debug/deps/big" "$WATCH/orphan/late"; do
+        mkdir -p "$(dirname "$hog")"
+        echo 'echo $$ >"$0.pid"; while :; do sleep 1; done' >"$hog"
     done
-    sh "$WATCH/cargo-mutants-$repo-Ab12Cd.tmp/hog" & own=$!
-    sh "$WATCH/cargo-mutants-$repo-x-Ab12Cd.tmp/hog" & sibling=$!
+    sh "$copy/big" & own=$!
+    sh "$WATCH/target/debug/deps/big" & target=$!
+    perl -e 'setpgrp; if (fork) { sleep 2; exit } exec "sh", $ARGV[0]' "$WATCH/orphan/late"
+    : >"$WATCH/grown"
     sleep 3
-    if kill -0 $own 2>/dev/null; then echo "own alive" >>"$LOG"; kill -9 $own; else echo "own killed" >>"$LOG"; fi
-    if kill -0 $sibling 2>/dev/null; then echo "sibling alive" >>"$LOG"; kill -9 $sibling; else echo "sibling killed" >>"$LOG"; fi
+    for pair in own:$own target:$target "orphan:$(cat "$WATCH/orphan/late.pid")"; do
+        if kill -0 \${pair#*:} 2>/dev/null; then echo "\${pair%:*} alive" >>"$LOG"; kill -9 \${pair#*:}; else echo "\${pair%:*} killed" >>"$LOG"; fi
+    done
 fi
 [ -n "$KILLTOP" ] && kill -KILL "$(cat "$WORKTREE/.build/mutants/run.pid")"
 echo edited >"$WORKTREE/src.rs"
@@ -69,6 +73,16 @@ done
 exit $code
 `;
 
+// The real ps, but a process running a script named "big" is shown as 8 GB, and one named "late" once $WATCH/grown is
+// there: the watchdog sees oversized processes without any being made. The first listing after that fails.
+const ps = `#!/bin/sh
+case "$2" in *rss=*) [ -f "$WATCH/grown" ] && [ ! -f "$WATCH/failed" ] && { : >"$WATCH/failed"; exit 1; } ;; esac
+/bin/ps "$@" | awk -v spec="$2" -v watch="$WATCH" -v grown="$([ -f "$WATCH/grown" ] && echo 1)" '
+    BEGIN { n = split(spec, column, ","); for (i = 1; i <= n; i++) if (column[i] == "rss=") rss = i }
+    rss && watch != "" && (index($0, "/big") || (grown && index($0, "/late"))) { $rss = 8388608 }
+    { print }'
+`;
+
 const slot = `import os, subprocess, sys
 log = os.environ["LOG"]
 open(log, "a").write("take %s\\n" % sys.argv[sys.argv.index("--who") + 1])
@@ -87,11 +101,12 @@ function mutants(count, { withSlot = true, branch = false, env = {}, then = null
         // Named after its own temporary folder: a watchdog test running at the same time elsewhere must not match it.
         const repo = path.join(dir, path.basename(dir)), home = path.join(dir, "home"), log = path.join(dir, "log"), tmp = path.join(dir, "tmp");
         fs.mkdirSync(tmp);
-        before(tmp);
+        before(tmp, repo);
         const write = (file, text, mode) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text, { mode }); };
         write(path.join(repo, "scripts/mutants.sh"), fs.readFileSync(script));
         write(path.join(repo, "src.rs"), "original\n");
         write(path.join(home, ".cargo/bin/cargo"), cargo, 0o755);
+        if (env.WATCH) write(path.join(home, ".cargo/bin/ps"), ps, 0o755);
         if (withSlot) write(path.join(home, ".agents/library/herberts-preferences/scripts/slot.py"), slot);
         const git = (...args) => spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
         spawnSync("git", ["init", "-q", repo]);
@@ -170,6 +185,13 @@ test("a second run in the same worktree is refused and changes nothing", posix, 
     assert.deepEqual(r.log.filter((l) => l.startsWith("diff ")), ["diff 1", "diff 1", "diff 1"], r.log.join("\n"));
 });
 
+// Linux's ps cuts at COLUMNS even into a pipe (the Mac's does not).
+test("a second run is refused too where COLUMNS would cut the first one's command short", posix, () => {
+    const r = mutants(12, { branch: true, env: { SECOND: "1", COLUMNS: "20" } });
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(r.log.filter((l) => l.startsWith("second ")), ["second exit 2"]);
+});
+
 test("a stopped single run leaves what it found in mutants.out", posix, () => {
     const r = mutants(12, { env: { SLOT_HELD: "1", STOP: "1" } });
     assert.notEqual(r.status, 0, r.out);
@@ -205,16 +227,76 @@ test("a relative MUTANTS_OUT keeps the results", posix, () => {
     }
 });
 
-test("the memory watchdog kills only this run's copies, not a sibling worktree's that shares the name's start", posix, () => {
+const running = (pid) => /^[^Z]/.test(spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim());
+const idle = (file) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "while :; do sleep 1; done\n");
+    return spawn("sh", [file], { stdio: "ignore" });
+};
+
+test("the memory watchdog kills this run's processes wherever they are, and not a same-named checkout's", posix, () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mc-mutants-watch-"));
+    let other, alive;
     try {
-        const r = mutants(3, { env: { SLOT_HELD: "1", WATCH: dir, MUTANTS_MEM_GB: "0" } });
+        const r = mutants(3, { env: { SLOT_HELD: "1", WATCH: dir }, before: (tmp, repo) => {
+            // Oversized and named like this run's copy, but another run's: a checkout of the same name elsewhere.
+            other = idle(path.join(dir, "elsewhere", `cargo-mutants-${path.basename(repo)}-Zz99Zz.tmp`, "big"));
+        } });
+        alive = running(other.pid);
         assert.equal(r.status, 0, r.out);
-        assert.deepEqual(r.log.filter((l) => l.startsWith("own ") || l.startsWith("sibling ")), ["own killed", "sibling alive"], r.log.join("\n"));
-        assert.ok(r.memory.some((l) => l.includes(`cargo-mutants-${r.name}-Ab12Cd.tmp`)), r.memory.join("\n"));
-        assert.ok(!r.memory.some((l) => l.includes(`cargo-mutants-${r.name}-x-`)), r.memory.join("\n"));
+        assert.deepEqual(r.log.filter((l) => /^(own|target|orphan) /.test(l)), ["own killed", "target killed", "orphan killed"], r.log.join("\n"));
+        assert.ok(alive, r.memory.join("\n"));
+        assert.equal(r.memory.length, 3, r.memory.join("\n"));
+        assert.match(r.out, /3 process\(es\) killed above 4 GB/);
     } finally {
+        other?.kill("SIGKILL");
         fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("a setting that isn't a whole number is named, and nothing runs", posix, () => {
+    const bad = [["MUTANTS_MEM_GB", "4.5"], ["MUTANTS_MEM_GB", "four"], ["MUTANTS_MEM_GB", "08"], ["MUTANTS_CHUNK", "2.5"], ["MUTANTS_CHUNK", "0"], ["MUTANTS_JOBS", "two"], ["MUTANTS_JOBS", "0"]];
+    for (const [name, value] of bad) {
+        const r = mutants(12, { env: { [name]: value } });
+        assert.equal(r.status, 2, `${name}=${value}: ${r.out}`);
+        assert.ok(r.out.startsWith(`mutants: ${name} must be a whole number`) && r.out.includes(`"${value}"`), `${name}=${value}: ${r.out}`);
+        assert.deepEqual(r.log, [], `${name}=${value}`);
+    }
+});
+
+test("a run.pid whose pid another program has taken doesn't refuse a run", posix, () => {
+    let other;
+    try {
+        const r = mutants(3, { env: { SLOT_HELD: "1" }, before: (tmp, repo) => {
+            other = spawn("sleep", ["30"], { stdio: "ignore" });
+            fs.mkdirSync(path.join(repo, ".build/mutants"), { recursive: true });
+            fs.writeFileSync(path.join(repo, ".build/mutants/run.pid"), `${other.pid}\n`);
+        } });
+        assert.equal(r.status, 0, r.out);
+        assert.equal(r.caught.length + r.missed.length, 3);
+    } finally {
+        other?.kill("SIGKILL");
+    }
+});
+
+test("snapshots named the old way go once a day old, unless in use or not a copy of the tree", posix, () => {
+    const gone = "mc-mutants.Ab12Cd", fresh = "mc-mutants.Ef34Gh", used = "mc-mutants.Ij56Kl", other = "mc-mutants.backup";
+    const twoDaysAgo = new Date(Date.now() - 2 * 86400e3);
+    let chunk;
+    try {
+        const r = mutants(3, { env: { SLOT_HELD: "1" }, before: (tmp) => {
+            for (const name of [gone, fresh]) {
+                fs.mkdirSync(path.join(tmp, name, "repo/scripts"), { recursive: true });
+                fs.writeFileSync(path.join(tmp, name, "repo/scripts/mutants.sh"), "");
+            }
+            chunk = idle(path.join(tmp, used, "repo/scripts/mutants.sh"));
+            fs.mkdirSync(path.join(tmp, other));
+            for (const name of [gone, used, other]) fs.utimesSync(path.join(tmp, name), twoDaysAgo, twoDaysAgo);
+        } });
+        assert.equal(r.status, 0, r.out);
+        assert.deepEqual(r.left, [fresh, used, other]);
+    } finally {
+        chunk?.kill("SIGKILL");
     }
 });
 
