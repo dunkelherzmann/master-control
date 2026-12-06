@@ -343,3 +343,4 @@ marked *found in testing*.
   says the target has started, and any program whose start is told after the stop
   (`a_stop_ends_what_the_target_started_before_its_events_arrive`; it failed 2 of 2 before).
   - [x] Windows
+

@@ -30,7 +30,10 @@ on Linux, Windows and macOS. Rust core; it productises the `master-control` skil
 
 - `cargo test --workspace` on the Mac; `scripts/check.sh` on all three machines (sends the last commit to Linux
   and Windows through Master Control with `scripts/mc-exec`; `-w` sends the working tree). It runs clippy on each machine: code gated per system
-  leaves helpers and imports unused elsewhere, which only that system's lint shows.
+  leaves helpers and imports unused elsewhere, which only that system's lint shows. A machine marked down (`slot.py
+  down`) is skipped as "skipped (down), owed" and its check added to the agent queue's `owed-checks.md`
+  (`node --test scripts/check-down-test.mjs`); with `-w` nothing is owed, and a run where every machine asked for is
+  down says "nothing ran".
 - `scripts/mutants.sh` (cargo-mutants on `mc-core`; `-f FILE`, `--all`) before merging a core change; it reports. It takes the Mac's slot five mutants at a time (`MUTANTS_CHUNK`), one job, each process capped at 4 GB, so whoever waits for the slot goes next; keep it that way (`node --test scripts/mutants-test.mjs`).
 - Linux GUI tests use Xvfb (they set `DISPLAY` and clear `WAYLAND_DISPLAY`, which picks the X11 backend).
   Windows GUI tests need the desktop session, which is where Master Control's `exec` runs them.
