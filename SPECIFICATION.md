@@ -293,8 +293,8 @@ Windows a guard can be a registry key (`HKCU\Software\App`); names there match w
   gets nowhere; each side then proves to the other that it had the code before either keeps the key. One code
   admits any number of workers while the window is open; five wrong tries and the master shows a new one. From then
   on every message between them is sealed with their shared key, numbered within a conversation so a recorded
-  message can't be sent again, and each answer is tied to its request. Every `mctl` process has a conversation of
-  its own, and a new one leaves the others going (the worker keeps the 4,096 most recently used). A call still
+  message can't be sent again, and each answer is tied to its request. Every call has a conversation of its own,
+  and a new one leaves the others going (the worker keeps the 4,096 most recently used). A call still
   waiting for its answer checks every 20 s, in its own conversation, that the worker still knows it: one that
   restarted under it (an update replaced it) never answers, so the call ends at once with `worker_restarted`, and
   what it started there may still be running. A busy worker is waited for. The worker answers no other master until

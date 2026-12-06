@@ -1,7 +1,6 @@
 //! The master's side (SPECIFICATION.md §2): the workers it knows, how it finds and pairs with them, and how it calls their
 //! tools. Everything said to a worker is sealed with the key the pairing gave the two of them.
 
-use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read};
 use std::net::{SocketAddr, UdpSocket};
@@ -68,15 +67,9 @@ pub struct Announced {
     pub version: String,
 }
 
-struct Session {
-    id: String,
-    number: u64,
-}
-
 pub struct Master {
     home: PathBuf,
     name: String,
-    sessions: Mutex<HashMap<String, Session>>,
     /// The conversation this master serves (one `mctl mcp`), named to every machine it calls so each gives it a
     /// working folder of its own; and the machines it has called, which are told when it ends.
     work_session: Option<String>,
@@ -192,7 +185,7 @@ impl Master {
         }
         let name = std::env::var("MC_MASTER_NAME").ok().filter(|name| !name.is_empty()).unwrap_or_else(|| OWN_NAME.to_string());
         let own = mc_agent::Agent::new(home.join("own"))?;
-        Ok(Master { home, name, sessions: Mutex::new(HashMap::new()), work_session: None, worked_on: Mutex::new(Default::default()), own, watch_every: WATCH_EVERY })
+        Ok(Master { home, name, work_session: None, worked_on: Mutex::new(Default::default()), own, watch_every: WATCH_EVERY })
     }
 
     /// How often a call still waiting checks on its worker (default WATCH_EVERY): tests make it short.
@@ -233,10 +226,10 @@ impl Master {
         exchange(machine, message, CALL_TIMEOUT)
     }
 
-    /// Sends a call's message and waits for its answer, checking every `watch_every` that the worker still knows this
-    /// conversation. A worker that restarted under the call (an update replaced it) never answers it, and its socket
-    /// may stay open: on Windows two `exec` calls waited out their whole hour so (2026-12-06). Such a call ends with
-    /// `worker_restarted` instead. What the call started there may still be running.
+    /// Sends a call's message (number 1 of its conversation) and waits for its answer, checking every `watch_every`
+    /// that the worker still knows the conversation. A worker that restarted under the call (an update replaced it)
+    /// never answers it, and its socket may stay open: on Windows two `exec` calls waited out their whole hour so
+    /// (2026-12-06). Such a call ends with `worker_restarted` instead. What the call started there may still be running.
     fn exchange_watched(&self, machine: &Machine, message: &Value, session: &str) -> Result<Value, Failure> {
         let (sent, answered) = std::sync::mpsc::channel();
         let (sending, what) = (machine.clone(), message.clone());
@@ -244,27 +237,18 @@ impl Master {
         std::thread::spawn(move || {
             let _ = sent.send(exchange(&sending, &what, CALL_TIMEOUT));
         });
+        let mut number = 1;
         loop {
             match answered.recv_timeout(self.watch_every) {
                 Ok(outcome) => return outcome,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err(Failure::new("failed", "the call ended without an answer")),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
-            let number = {
-                let mut sessions = self.sessions.lock().unwrap();
-                match sessions.get_mut(&machine.address).filter(|known| known.id == session) {
-                    Some(known) => {
-                        known.number += 1;
-                        known.number
-                    }
-                    // Another call on this master began a new conversation: it watches from there.
-                    None => continue,
-                }
-            };
-            // Only a worker that has lost this conversation ends the call: a slow or busy one is waited for.
+            // The conversation is this call's alone and its numbers go up one at a time, so `stale_session` can only
+            // mean the worker no longer knows it. A slow, busy or unreachable worker is waited for.
+            number += 1;
             if let Err(failure) = exchange(machine, &json!({ "session": session, "number": number, "tool": "status" }), PROBE_TIMEOUT) {
                 if failure.code == "stale_session" {
-                    self.sessions.lock().unwrap().remove(&machine.address);
                     return Err(Failure::new(
                         "worker_restarted",
                         format!("{} restarted while this call ran (an update replaces the worker), so its answer will never come; what it started there may still be running", machine.name),
@@ -273,8 +257,9 @@ impl Master {
             }
         }
     }
-    /// Starts a conversation with a worker; returns what the worker says of itself.
-    fn hello(&self, machine: &Machine) -> Result<Value, Failure> {
+
+    /// Starts a conversation with a worker; returns its id.
+    fn hello(&self, machine: &Machine) -> Result<String, Failure> {
         let greeting = self.exchange(machine, &json!({ "hello": true }))?;
         let session = greeting["session"].as_str().ok_or_else(|| Failure::new("failed", "the worker gave no session"))?.to_string();
         // The worker says who it is each time: its id changes when its system is updated or it is renamed, and the
@@ -286,32 +271,22 @@ impl Master {
                 let _ = self.save(&machines);
             }
         }
-        self.sessions.lock().unwrap().insert(machine.address.clone(), Session { id: session, number: 0 });
-        Ok(greeting)
+        Ok(session)
     }
 
-    /// Runs one of a worker's tools.
+    /// Runs one of a worker's tools, in a conversation of its own: calls running side by side never see each other's
+    /// numbers, so a refused number always means the worker lost the conversation.
     pub fn call(&self, machine: &Machine, tool: &str, args: &Value) -> Result<Value, Failure> {
         for attempt in 0..2 {
-            if !self.sessions.lock().unwrap().contains_key(&machine.address) {
-                self.hello(machine)?;
-            }
-            let (session, number) = {
-                let mut sessions = self.sessions.lock().unwrap();
-                let session = sessions.get_mut(&machine.address).expect("just made");
-                session.number += 1;
-                (session.id.clone(), session.number)
-            };
-            let mut message = json!({ "session": session, "number": number, "tool": tool, "args": args });
+            let session = self.hello(machine)?;
+            let mut message = json!({ "session": session, "number": 1, "tool": tool, "args": args });
             if let Some(work) = &self.work_session {
                 message["work_session"] = json!(work);
                 self.worked_on.lock().unwrap().insert(machine.name.clone());
             }
             match self.exchange_watched(machine, &message, &session) {
-                // The worker restarted since the conversation began: begin another, once.
-                Err(failure) if failure.code == "stale_session" && attempt == 0 => {
-                    self.sessions.lock().unwrap().remove(&machine.address);
-                }
+                // The worker restarted between the hello and the message: begin another, once.
+                Err(failure) if failure.code == "stale_session" && attempt == 0 => {}
                 other => return other,
             }
         }

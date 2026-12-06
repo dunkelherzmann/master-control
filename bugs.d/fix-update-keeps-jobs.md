@@ -2,7 +2,7 @@
   - [x] Mac
   - [x] Linux
   - [x] Windows
-- [x] 2026-12-06 (Windows, *found in use*, gallery-syncer's check.sh): **`mctl: stale_session` while other sessions used the same worker.** Every `mctl` process starts its own conversation with the worker, and the worker ended all the others whenever one started. A push between its hello and its message was refused, and its one retry was hit the same way (16:49:58 and 16:56:07, beside other sessions' `exec` calls in the master's activity log). A new conversation now leaves the others going; the worker keeps the 4,096 most recently used (`a_new_conversation_leaves_the_others_going`, failed first). #PR
+- [x] 2026-12-06 (Windows, *found in use*, gallery-syncer's check.sh): **`mctl: stale_session` while other sessions used the same worker.** Every `mctl` process starts its own conversation with the worker, and the worker ended all the others whenever one started. A push between its hello and its message was refused, and its one retry was hit the same way (16:49:58 and 16:56:07, beside other sessions' `exec` calls in the master's activity log). A new conversation now leaves the others going; the worker keeps the 4,096 most recently used. Each call now has a conversation of its own, so calls side by side in one `mctl mcp` no longer refuse each other's numbers (`a_new_conversation_leaves_the_others_going`, failed first). #PR
   - [x] Mac
   - [x] Linux
   - [x] Windows

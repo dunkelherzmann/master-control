@@ -734,3 +734,40 @@ fn a_call_ends_with_a_clear_error_when_its_worker_restarts_under_it() {
     assert_eq!(master.call(&machine, "status", &Value::Null).unwrap()["name"], "master-control");
     let _ = std::fs::remove_dir_all(home);
 }
+
+#[test]
+fn a_call_ends_when_its_worker_restarts_even_if_the_same_master_calls_again() {
+    // One `mctl mcp` runs many calls side by side. After a restart, its next call starts a new conversation at once;
+    // the long call must still find out that its own conversation is gone (review of the first fix: it stopped
+    // checking and waited out its hour).
+    let mut worker = Worker::new();
+    let (mut master, home) = master();
+    master.watch_every(Duration::from_millis(500));
+    let machine = paired(&master, &worker);
+    let master = std::sync::Arc::new(master);
+    let (sent, answered) = std::sync::mpsc::channel();
+    let (calling, called) = (master.clone(), machine.clone());
+    std::thread::spawn(move || {
+        let _ = sent.send(calling.call(&called, "exec", &json!({"command": long_command(), "timeout_s": 120})));
+    });
+    // Calls of the same master beside it, a few at once, end nothing.
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(300));
+        let side: Vec<_> = (0..3)
+            .map(|_| {
+                let (calling, called) = (master.clone(), machine.clone());
+                std::thread::spawn(move || calling.call(&called, "status", &Value::Null))
+            })
+            .collect();
+        for call in side {
+            assert_eq!(call.join().unwrap().unwrap()["name"], "master-control");
+        }
+    }
+    assert!(answered.try_recv().is_err(), "the long call is still going");
+    worker.restart();
+    assert_eq!(master.call(&machine, "status", &Value::Null).unwrap()["name"], "master-control");
+    let outcome = answered.recv_timeout(Duration::from_secs(15)).expect("the call ended soon after the worker restarted");
+    let failure = outcome.expect_err("a restarted worker never answers the call");
+    assert_eq!(failure.code, "worker_restarted", "{failure}");
+    let _ = std::fs::remove_dir_all(home);
+}
