@@ -1,0 +1,2 @@
+- [ ] 2026-12-06 (Linux, *found in testing* of #77): **`ui::tests::the_status_section_shows_what_is_going_on_and_redraws_when_it_changes` fails now and then.** It failed once in `check.sh` on Linux at 08a9b04 (the log kept only the end of a pixel-buffer comparison, so which assertion is not known; most likely the redraw compared against the picture before a worker came back, which the test's own comment says the watching thread can put back), then passed 3 of 3 runs alone on the same commit. The test should not race the thread that keeps the status fresh.
+  - [ ] Linux
