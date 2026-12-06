@@ -52,10 +52,20 @@ struct Shared {
     name: String,
     port: u16,
     master: Option<Master>,
-    /// Conversations with the master, each with the number of its last message: a message seen again, or an old
-    /// one sent again by someone who recorded it, is refused.
-    sessions: HashMap<String, u64>,
+    /// Conversations with the master, each with the number of its last message and when it was last used: a message
+    /// seen again, or an old one sent again by someone who recorded it, is refused. Every `mctl` process has a
+    /// conversation of its own, so a new one leaves the others going; past SESSIONS_KEPT the least recently used goes.
+    sessions: HashMap<String, Conversation>,
 }
+
+struct Conversation {
+    last: u64,
+    used: std::time::Instant,
+}
+
+/// The most conversations kept. A call that waits checks on its worker in its own conversation every few seconds
+/// (mctl's WATCH_EVERY), which keeps it among the recently used however many short calls come meanwhile.
+const SESSIONS_KEPT: usize = 4096;
 
 fn saved(home: &Path) -> Value {
     std::fs::read(home.join("worker.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or(Value::Null)
@@ -122,17 +132,23 @@ fn sealed(agent: &Agent, shared: &Mutex<Shared>, request: Request, body: &[u8]) 
     let answer = if message["hello"] == true {
         let mut state = shared.lock().unwrap();
         let session = link::to_hex(&link::random::<16>());
-        // A master that restarts says hello again; its old conversations are of no more use to anyone.
-        state.sessions.clear();
-        state.sessions.insert(session.clone(), 0);
+        // Each `mctl` process says hello: other processes' conversations go on (2026-12-06: clearing them all here
+        // failed calls that were between their own hello and message).
+        if state.sessions.len() >= SESSIONS_KEPT {
+            if let Some(oldest) = state.sessions.iter().min_by_key(|(_, conversation)| conversation.used).map(|(id, _)| id.clone()) {
+                state.sessions.remove(&oldest);
+            }
+        }
+        state.sessions.insert(session.clone(), Conversation { last: 0, used: std::time::Instant::now() });
         json!({ "ok": { "session": session, "id": state.id, "name": state.name, "identity": crate::identity::this_machine().to_json(), "version": crate::VERSION } })
     } else {
         let fresh = {
             let mut state = shared.lock().unwrap();
             let number = message["number"].as_u64().unwrap_or(0);
             match message["session"].as_str().and_then(|session| state.sessions.get_mut(session)) {
-                Some(last) if number > *last => {
-                    *last = number;
+                Some(conversation) if number > conversation.last => {
+                    conversation.last = number;
+                    conversation.used = std::time::Instant::now();
                     true
                 }
                 _ => false,

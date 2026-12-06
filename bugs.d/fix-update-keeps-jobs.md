@@ -1,0 +1,8 @@
+- [x] 2026-12-06 (Windows, *found in use*, HDM W3's mutants and W4's test-app): **Calls running on a worker that an update replaced waited out their whole hour.** At 16:10 `scripts/place.sh` replaced the Windows worker. The two `exec` calls under way since 16:08 and 16:09 had no answer until the master gave up at 3,700 s, at 17:10 and 17:11 ("unreachable"). The new worker never knew of them, and nothing told the caller. A call still waiting now checks every 20 s, in its own conversation, that the worker still knows it, and ends with `worker_restarted` once it doesn't (`a_call_ends_with_a_clear_error_when_its_worker_restarts_under_it`, failed first). `agent_restart` checks the plain API too: a request ends as soon as its agent is killed. #PR
+  - [x] Mac
+  - [x] Linux
+  - [x] Windows
+- [x] 2026-12-06 (Windows, *found in use*, gallery-syncer's check.sh): **`mctl: stale_session` while other sessions used the same worker.** Every `mctl` process starts its own conversation with the worker, and the worker ended all the others whenever one started. A push between its hello and its message was refused, and its one retry was hit the same way (16:49:58 and 16:56:07, beside other sessions' `exec` calls in the master's activity log). A new conversation now leaves the others going; the worker keeps the 4,096 most recently used (`a_new_conversation_leaves_the_others_going`, failed first). #PR
+  - [x] Mac
+  - [x] Linux
+  - [x] Windows
