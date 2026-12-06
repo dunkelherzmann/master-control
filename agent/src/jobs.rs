@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -149,6 +149,7 @@ impl Jobs {
     }
 
     pub fn start(&self, spec: Spec) -> io::Result<Arc<Job>> {
+        let shell_line = spec.argv.is_empty().then_some(spec.command.as_str());
         let (mut command, shown) = if spec.argv.is_empty() {
             (platform::shell(&spec.command), spec.command.clone())
         } else {
@@ -159,17 +160,18 @@ impl Jobs {
         let cwd = spec.cwd.unwrap_or_else(crate::state::working_folder);
         command.current_dir(&cwd).envs(spec.env);
         // What a command starts (an app's window, a server) must outlive a restart of the agent.
-        let mut command = platform::outside_the_agents_service(command)?;
+        let command = platform::outside_the_agents_service(command)?;
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let folder = self.folder.join(id.to_string());
         fs::create_dir_all(&folder)?;
-        command
-            .stdin(if spec.stdin.is_some() { Stdio::piped() } else { Stdio::null() })
-            .stdout(File::create(folder.join("stdout.log"))?)
-            .stderr(File::create(folder.join("stderr.log"))?);
-        platform::own_group(&mut command);
-        let mut child = command.spawn()?;
-        if let (Some(text), Some(mut pipe)) = (spec.stdin, child.stdin.take()) {
+        let started = platform::start(
+            command,
+            shell_line,
+            spec.stdin.is_some(),
+            File::create(folder.join("stdout.log"))?,
+            File::create(folder.join("stderr.log"))?,
+        )?;
+        if let (Some(text), Some(mut pipe)) = (spec.stdin, started.stdin) {
             // On its own thread: a child that never reads its input must not hold up the request.
             std::thread::spawn(move || {
                 let _ = pipe.write_all(text.as_bytes());
@@ -177,7 +179,7 @@ impl Jobs {
         }
         let job = Arc::new(Job {
             id,
-            pid: child.id(),
+            pid: started.pid,
             command: shown,
             started_ms: now_ms(),
             cwd,
@@ -188,7 +190,7 @@ impl Jobs {
         self.jobs.lock().unwrap().insert(id, job.clone());
         let reaped = job.clone();
         std::thread::spawn(move || {
-            let status = child.wait();
+            let status = (started.wait)();
             let mut progress = reaped.progress.lock().unwrap();
             progress.exit_code = Some(status.map_or(-1, platform::exit_code));
             progress.ended_ms = Some(now_ms());
