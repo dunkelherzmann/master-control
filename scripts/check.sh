@@ -17,6 +17,12 @@
 # non-zero if any failed. Logs go to .build/check/<machine>.log and security.log, which the next run overwrites; a
 # failed one is also copied to .build/check/failed/<machine>-<YYYYMMDD-HHMMSS>-<commit>.log (the newest ten a machine),
 # and its failure line names that copy.
+#
+# Each machine's run takes that machine's slot first (`slot.py run mac|linux|windows`, in Herbert's setup): one heavy
+# run at a time per machine, first come first served, so a check waits for another session's check or mutation run
+# there instead of running beside it (two Windows checks failed beside a mutation run, 2026-12-06). It runs this script
+# again for its machine (`check.sh --phase MACHINE`, with DIR and TAR in the environment) inside the slot. Security
+# runs outside the slots. Without slot.py, runs go straight ahead.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PATH="$ROOT/scripts:$PATH"  # mc-exec: the copy in this repository, so nothing beyond mctl is needed
@@ -27,6 +33,51 @@ cd "$ROOT" || exit 2
 LINUX_HOST="${MC_LINUX_HOST:-linux}"
 WINDOWS_HOST="${MC_WINDOWS_HOST:-windows}"
 LOGS="$ROOT/.build/check"
+SLOT="$HOME/.agents/library/herberts-preferences/scripts/slot.py"
+
+# One machine's run, with DIR (its folder there) and TAR (the files to test) from the run that started it.
+phase() {
+    case "$1" in
+    mac)
+        scripts/place-test.sh 2>&1 && node --test scripts/mutants-test.mjs scripts/keep-failed-log-test.mjs \
+            scripts/check-down-test.mjs scripts/check-slots-test.mjs 2>&1 \
+            && cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets 2>&1
+        ;;
+    linux)
+        mc-exec "$LINUX_HOST" --put "$TAR" "/tmp/$DIR.tar" \
+         && mc-exec "$LINUX_HOST" --timeout 1900 "rm -rf /tmp/$DIR && mkdir -p /tmp/$DIR && tar -m -x -C /tmp/$DIR -f /tmp/$DIR.tar \
+            && rm -f /tmp/$DIR.tar && cd /tmp/$DIR && PATH=\$HOME/.cargo/bin:\$PATH CARGO_TARGET_DIR=\$HOME/.cache/mc-check-target timeout 1800 sh -c 'cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets 2>&1'; \
+            code=\$?; rm -rf /tmp/$DIR /tmp/$DIR.tar; exit \$code"
+        ;;
+    windows)
+        # Master Control runs it in the signed-in desktop session, which the screen and input tests need. The clean-up
+        # stays inside the slot, so the next run finds nothing of this one.
+        WTEMP="$(mc-exec "$WINDOWS_HOST" "echo %TEMP%" | tr -d '\r\n')" && [ -n "$WTEMP" ] \
+         && mc-exec "$WINDOWS_HOST" --put "$TAR" "$WTEMP\\$DIR.tar" \
+         && mc-exec "$WINDOWS_HOST" --timeout 3600 "(if exist %TEMP%\\$DIR rmdir /s /q %TEMP%\\$DIR) & mkdir %TEMP%\\$DIR \
+            && tar -m -x -C %TEMP%\\$DIR -f %TEMP%\\$DIR.tar && del /q %TEMP%\\$DIR.tar && cd /d %TEMP%\\$DIR \
+            && set CARGO_TARGET_DIR=%LOCALAPPDATA%\\mc-check-target&& cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets 2>&1"
+        code=$?
+        mc-exec "$WINDOWS_HOST" "cd /d %TEMP% & rmdir /s /q %TEMP%\\$DIR & del /q %TEMP%\\$DIR.tar" >/dev/null 2>&1
+        return $code
+        ;;
+    esac
+}
+if [ "${1:-}" = "--phase" ]; then
+    phase "$2"
+    exit $?
+fi
+# A machine's run inside its slot; the Mac's also waits for memory to spare (the workspace's tests and clippy).
+in_slot() {
+    if [ -f "$SLOT" ]; then
+        if [ "$1" = mac ]; then gb="--gb 6"; else gb=""; fi
+        # shellcheck disable=SC2086
+        DIR="$DIR" TAR="$TAR" python3 "$SLOT" run "$1" $gb --who "check.sh master-control $COMMIT" -- sh "$ROOT/scripts/check.sh" --phase "$1"
+    else
+        phase "$1"
+    fi
+}
+
 mkdir -p "$LOGS"
 rm -f "$LOGS"/*.status
 WORKTREE=0
@@ -35,10 +86,12 @@ if [ "${1:-}" = "-w" ]; then
     shift
 fi
 MACHINES="${*:-mac linux windows}"
+for m in $MACHINES; do
+    case "$m" in mac | linux | windows) ;; *) echo "check.sh: unknown machine $m (mac, linux, windows)" >&2; exit 2 ;; esac
+done
 # A machine marked down (`slot.py down`, from the agent queue's crew-slots.json: Herbert's rule, when a machine stops
 # answering, reroute and don't hold work for it) isn't run: its line reads "<machine>: skipped (down), owed", and
 # `slot.py owe` adds this commit to the queue's owed-checks.md, to run once it answers. Without slot.py all run.
-SLOT="$HOME/.agents/library/herberts-preferences/scripts/slot.py"
 DOWN=""
 if [ -f "$SLOT" ]; then
     up=""
@@ -77,33 +130,7 @@ case " $MACHINES " in *" mac "*)
 esac
 
 for machine in $MACHINES; do
-    case "$machine" in
-    mac)
-        (scripts/place-test.sh 2>&1 && node --test scripts/mutants-test.mjs scripts/keep-failed-log-test.mjs scripts/check-down-test.mjs 2>&1 && cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets 2>&1
-         echo $? >"$LOGS/mac.status") >"$LOGS/mac.log" 2>&1 &
-        ;;
-    linux)
-        (mc-exec "$LINUX_HOST" --put "$TAR" "/tmp/$DIR.tar" \
-         && mc-exec "$LINUX_HOST" --timeout 1900 "rm -rf /tmp/$DIR && mkdir -p /tmp/$DIR && tar -m -x -C /tmp/$DIR -f /tmp/$DIR.tar \
-            && rm -f /tmp/$DIR.tar && cd /tmp/$DIR && PATH=\$HOME/.cargo/bin:\$PATH CARGO_TARGET_DIR=\$HOME/.cache/mc-check-target timeout 1800 sh -c 'cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets 2>&1'; \
-            code=\$?; rm -rf /tmp/$DIR /tmp/$DIR.tar; exit \$code"
-         echo $? >"$LOGS/linux.status") >"$LOGS/linux.log" 2>&1 &
-        ;;
-    windows)
-        # Master Control runs it in the signed-in desktop session, which the screen and input tests need.
-        (WTEMP="$(mc-exec "$WINDOWS_HOST" "echo %TEMP%" | tr -d '\r\n')" && [ -n "$WTEMP" ] \
-         && mc-exec "$WINDOWS_HOST" --put "$TAR" "$WTEMP\\$DIR.tar" \
-         && mc-exec "$WINDOWS_HOST" --timeout 3600 "(if exist %TEMP%\\$DIR rmdir /s /q %TEMP%\\$DIR) & mkdir %TEMP%\\$DIR \
-            && tar -m -x -C %TEMP%\\$DIR -f %TEMP%\\$DIR.tar && del /q %TEMP%\\$DIR.tar && cd /d %TEMP%\\$DIR \
-            && set CARGO_TARGET_DIR=%LOCALAPPDATA%\\mc-check-target&& cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets 2>&1"
-         echo $? >"$LOGS/windows.status"
-         mc-exec "$WINDOWS_HOST" "cd /d %TEMP% & rmdir /s /q %TEMP%\\$DIR & del /q %TEMP%\\$DIR.tar" >/dev/null 2>&1) >"$LOGS/windows.log" 2>&1 &
-        ;;
-    *)
-        echo "check.sh: unknown machine $machine (mac, linux, windows)" >&2
-        exit 2
-        ;;
-    esac
+    (in_slot "$machine"; echo $? >"$LOGS/$machine.status") >"$LOGS/$machine.log" 2>&1 &
 done
 wait
 rm -f "$TAR"

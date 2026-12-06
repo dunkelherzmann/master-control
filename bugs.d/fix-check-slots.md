@@ -1,0 +1,4 @@
+- [x] 2026-12-06 (Mac, Linux, Windows, *found in testing* of #76): **`scripts/check.sh` didn't wait for a machine's slot.** It ran its tests on a machine while another session's heavy run held that machine's slot: two Windows checks of #76 failed beside a mutation run (the console-host entry above, and a stop test), and passed in a run of their own. Each machine's run now takes that machine's slot first (`slot.py run mac|linux|windows`, the Mac's with 6 GB of memory to spare), the Windows clean-up inside it, and waits its turn there; security stays outside. `scripts/check-slots-test.mjs` checks that every machine's commands run inside their own slot (failed first).
+  - [x] Mac
+  - [x] Linux
+  - [x] Windows
