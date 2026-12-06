@@ -272,6 +272,29 @@ fn only_what_the_filters_keep_is_recorded_but_problems_always_are() {
     assert_eq!(s.test.refused("observe_start", json!({"command": "ver", "classes": ["files"]})), (400, "bad_input".into()));
 }
 
+/// A stop that comes before the events of a program the target has just started (they arrive a second or more late
+/// on a busy machine) still ends that program, so the session stops at once rather than when the program ends by
+/// itself, which `observe_stop` doesn't wait for: it took the tracer for dead and the session was "lost".
+#[test]
+fn a_stop_ends_what_the_target_started_before_its_events_arrive() {
+    let s = Session::new();
+    let session = s.start(&["spawn".into(), "print=child".into(), "sleep=60000".into()], json!({}));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while s.test.tool("logs", json!({"session": session}))["text"] != "child\n" {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let began = Instant::now();
+    let verdict = s.test.tool("observe_stop", json!({"session": session}));
+    assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+    assert_eq!((&verdict["state"], &verdict["verdict"]), (&json!("stopped"), &json!("ok")), "{verdict}");
+    let children: Vec<u64> = s.events(session, json!({"class": "process", "op": "exec"})).iter().map(|event| event["pid"].as_u64().unwrap()).filter(|pid| Some(*pid) != verdict["pid"].as_u64()).collect();
+    for pid in children {
+        let listed = std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"]).output().unwrap();
+        assert!(!String::from_utf8_lossy(&listed.stdout).contains(&format!("\"{pid}\"")), "the child {pid} is gone");
+    }
+}
+
 /// A program that is already running is followed from the moment the session starts, and left running when it stops.
 #[test]
 fn a_running_program_is_followed_and_left_running() {

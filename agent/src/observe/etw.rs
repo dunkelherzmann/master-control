@@ -1050,6 +1050,7 @@ pub fn run(directory: &Path) -> io::Result<()> {
     write_state(directory, &json!({ "state": "running", "pid": pid, "tracer": std::process::id() }));
 
     let mut stopped = false;
+    let mut ended: HashSet<u32> = HashSet::new();
     let mut exit_code = None;
     let mut all_gone_since: Option<Instant> = None;
     loop {
@@ -1062,8 +1063,21 @@ pub fn run(directory: &Path) -> io::Result<()> {
         tracer.flush();
         if !stopped && directory.join("stop").exists() {
             stopped = true;
+            // The events of programs the target has just started can arrive a second or more after them (later on a
+            // busy machine), so the system's own list says which are running now. Asked before the target is ended:
+            // once it is gone, its children no longer lead back to it.
+            for (process, _, _) in family(pid) {
+                if ended.insert(process) {
+                    terminate(process);
+                }
+            }
+        }
+        if stopped {
+            // And any whose start is only told now: a stop waits for every program seen starting to end.
             for process in tracer.live.clone() {
-                terminate(process);
+                if ended.insert(process) {
+                    terminate(process);
+                }
             }
         }
         // Done when the target has ended, every process seen starting has been seen stopping, and the session has
