@@ -736,6 +736,30 @@ fn a_call_ends_with_a_clear_error_when_its_worker_restarts_under_it() {
 }
 
 #[test]
+fn a_call_ends_with_a_clear_error_when_its_worker_is_unpaired_under_it() {
+    // Review of master-control#80: a worker unpaired and restarted while a command runs answers the call's check
+    // with `not_paired`, not `stale_session`, and the call waited out its hour.
+    let mut worker = Worker::new();
+    let (mut master, home) = master();
+    master.watch_every(Duration::from_millis(500));
+    let machine = paired(&master, &worker);
+    let (sent, answered) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sent.send(master.call(&machine, "exec", &json!({"command": long_command(), "timeout_s": 120})));
+    });
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(answered.try_recv().is_err(), "the long call is still going");
+    worker.stop();
+    mc_agent::worker::unpair(&worker.home).expect("unpairs");
+    worker.restart();
+    let outcome = answered.recv_timeout(Duration::from_secs(15)).expect("the call ended soon after the worker was unpaired");
+    let failure = outcome.expect_err("an unpaired worker never answers the call");
+    assert_eq!(failure.code, "not_paired", "{failure}");
+    assert!(failure.message.contains("test-worker"), "{failure}");
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
 fn a_call_ends_when_its_worker_restarts_even_if_the_same_master_calls_again() {
     // One `mctl mcp` runs many calls side by side. After a restart, its next call starts a new conversation at once;
     // the long call must still find out that its own conversation is gone (review of the first fix: it stopped

@@ -224,7 +224,8 @@ impl Master {
     /// Sends a call's message (number 1 of its conversation) and waits for its answer, checking every `watch_every`
     /// that the worker still knows the conversation. A worker that restarted under the call (an update replaced it)
     /// never answers it, and its socket may stay open: on Windows two `exec` calls waited out their whole hour so
-    /// (2026-12-06). Such a call ends with `worker_restarted` instead. What the call started there may still be running.
+    /// (2026-12-06). Such a call ends with `worker_restarted` instead, and one whose worker no longer has this master
+    /// with `not_paired`. What the call started there may still be running.
     fn exchange_watched(&self, machine: &Machine, message: &Value, session: &str) -> Result<Value, Failure> {
         let (sent, answered) = std::sync::mpsc::channel();
         let (sending, what) = (machine.clone(), message.clone());
@@ -248,6 +249,13 @@ impl Master {
                     return Err(Failure::new(
                         "worker_restarted",
                         format!("{} restarted while this call ran (an update replaces the worker), so its answer will never come; what it started there may still be running", machine.name),
+                    ));
+                }
+                // The worker no longer has this master (unpaired, or paired with another), so it can't answer this call.
+                if failure.code == "not_paired" {
+                    return Err(Failure::new(
+                        "not_paired",
+                        format!("{} stopped being paired with this master while this call ran, so its answer will never come; what it started there may still be running. Pair it again to use it", machine.name),
                     ));
                 }
             }
