@@ -1,4 +1,4 @@
-- [x] 2026-12-06 (*found in review* of #80, the Reviewer's low note): **A call whose worker was unpaired while it ran waited out its hour.** A worker unpaired (`mc-agent unpair`) and restarted mid-call answers the waiting call's 20 s check with `not_paired`, not `stale_session`, and the check ignored every answer but `stale_session`, so the call waited up to 3,700 s. It now ends at once with `not_paired`, naming the worker (`a_call_ends_with_a_clear_error_when_its_worker_is_unpaired_under_it`). #PR
+- [x] 2026-12-06 (*found in review* of #80, the Reviewer's low note): **A call whose worker was unpaired while it ran waited out its hour.** A worker unpaired (`mc-agent unpair`) and restarted mid-call answers the waiting call's 20 s check with `not_paired`, not `stale_session`, and the check ignored every answer but `stale_session`, so the call waited up to 3,700 s. It now ends at once with `not_paired`, naming the worker (`a_call_ends_with_a_clear_error_when_its_worker_is_unpaired_under_it`). #81
   - [x] Mac
   - [x] Linux
   - [x] Windows
