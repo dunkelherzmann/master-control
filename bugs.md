@@ -331,3 +331,15 @@ marked *found in testing*.
   behind every second, past `observe_stop`'s 15 s. Not seen in normal runs. One `eslogger` shared by every session on
   the machine would cut the load to a twelfth.
   - [ ] Mac
+- [x] 2026-12-06 (Windows, *found in testing*, the Commander's task 36 after installing 0.2.187; fixed in #70): **A Windows
+  observation stopped while its target runs answers "lost" now and then.** One of five observes (`cmd /c echo hi`,
+  stopped 3 s in on a busy Windows) and one of three of `ping -n 20` stopped 2 s in came back `lost`: "the tracer
+  ended without finishing the session". **Cause (seen with timing lines in the tracer):** a stop ended only the
+  programs already in the session's list, which fills from the system's events; those come a second or more late, and
+  later on a loaded machine. The `ping` that `cmd` had started wasn't in it yet, so it ran on, and the tracer waited
+  for it to end by itself (19 s), past `observe_stop`'s 15 s, which then killed the tracer before it wrote how the
+  session ended. 0 of 30 on an idle Windows; both losses came while builds loaded it (the Commander saw 12 GB of
+  `link.exe` on 15.6 GB, HDM task 89 cuts that). **Fixed:** a stop also ends what the system's own process list
+  says the target has started, and any program whose start is told after the stop
+  (`a_stop_ends_what_the_target_started_before_its_events_arrive`; it failed 2 of 2 before).
+  - [x] Windows

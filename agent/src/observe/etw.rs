@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use mc_core::{Class, Event, Store};
 use serde_json::{json, Value};
 use windows_sys::core::GUID;
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, FILETIME};
 use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
 use windows_sys::Win32::System::Diagnostics::Etw::{
     CloseTrace, ControlTraceW, EnableTraceEx2, OpenTraceW, ProcessTrace, QueryAllTracesW, StartTraceW, TdhGetProperty, TdhGetPropertySize, CONTROLTRACE_HANDLE,
@@ -27,7 +27,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    GetExitCodeProcess, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
 };
 
 use super::{covers, Request};
@@ -872,6 +872,39 @@ fn family(root: u32) -> Vec<(u32, u32, String)> {
     found
 }
 
+/// Of a program's family as `family` lists it (the program first, every parent before its children), the ones it
+/// really started: a child must be no older than its parent. A process id is used again once its owner is gone, so
+/// a program left behind by an earlier owner of the id still names it as its parent, and must not be ended with it.
+/// One whose start time can't be read (gone already, or not ours to ask) is left out.
+fn started_by(family: &[(u32, u32, String)], created: impl Fn(u32) -> Option<u64>) -> Vec<u32> {
+    let mut kept: HashMap<u32, u64> = HashMap::new();
+    let mut order = Vec::new();
+    for (index, (pid, parent, _)) in family.iter().enumerate() {
+        let Some(born) = created(*pid) else { continue };
+        if index == 0 || kept.get(parent).is_some_and(|parent_born| born >= *parent_born) {
+            kept.insert(*pid, born);
+            order.push(*pid);
+        }
+    }
+    order
+}
+
+/// When a running process was started, in Windows' 100-nanosecond units.
+fn created(pid: u32) -> Option<u64> {
+    // SAFETY: plain calls on local structures; the handle is checked and closed.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let mut times: [FILETIME; 4] = std::mem::zeroed();
+        let [creation, exit, kernel, user] = &mut times;
+        let read = GetProcessTimes(process, creation, exit, kernel, user) != 0;
+        CloseHandle(process);
+        read.then(|| (u64::from(times[0].dwHighDateTime) << 32) | u64::from(times[0].dwLowDateTime))
+    }
+}
+
 /// What a running process has loaded: where, how long, and which file.
 fn loaded_in(pid: u32) -> Vec<(u64, u64, String)> {
     let mut loaded = Vec::new();
@@ -1050,6 +1083,7 @@ pub fn run(directory: &Path) -> io::Result<()> {
     write_state(directory, &json!({ "state": "running", "pid": pid, "tracer": std::process::id() }));
 
     let mut stopped = false;
+    let mut ended: HashSet<u32> = HashSet::new();
     let mut exit_code = None;
     let mut all_gone_since: Option<Instant> = None;
     loop {
@@ -1062,8 +1096,21 @@ pub fn run(directory: &Path) -> io::Result<()> {
         tracer.flush();
         if !stopped && directory.join("stop").exists() {
             stopped = true;
+            // The events of programs the target has just started can arrive a second or more after them (later on a
+            // busy machine), so the system's own list says which are running now. Asked before the target is ended:
+            // once it is gone, its children no longer lead back to it.
+            for process in started_by(&family(pid), created) {
+                if ended.insert(process) {
+                    terminate(process);
+                }
+            }
+        }
+        if stopped {
+            // And any whose start is only told now: a stop waits for every program seen starting to end.
             for process in tracer.live.clone() {
-                terminate(process);
+                if ended.insert(process) {
+                    terminate(process);
+                }
             }
         }
         // Done when the target has ended, every process seen starting has been seen stopping, and the session has
@@ -1100,7 +1147,7 @@ pub fn run(directory: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::recorder_of;
+    use super::{recorder_of, started_by};
 
     #[test]
     fn a_session_name_gives_its_recorder() {
@@ -1109,5 +1156,24 @@ mod tests {
         assert_eq!(recorder_of("MasterControl-12-"), None);
         assert_eq!(recorder_of("NT Kernel Logger"), None);
         assert_eq!(recorder_of("master-control-12-4812"), None, "only our own spelling");
+    }
+
+    #[test]
+    fn only_what_a_program_really_started_is_ended_with_it() {
+        let entry = |pid: u32, parent: u32| (pid, parent, String::new());
+        // 10 is the target, started at 100; 11 and 12 its children, 13 a grandchild. 20 names 10 as its parent but
+        // is older: an earlier owner of the id 10 left it. 21 is 20's child, so not the target's either. 14's start
+        // can't be read.
+        let family = [entry(10, 1), entry(11, 10), entry(20, 10), entry(12, 10), entry(14, 10), entry(13, 11), entry(21, 20)];
+        let born = |pid: u32| match pid {
+            10 => Some(100),
+            11 => Some(150),
+            12 => Some(100),
+            13 => Some(160),
+            20 => Some(50),
+            21 => Some(170),
+            _ => None,
+        };
+        assert_eq!(started_by(&family, born), vec![10, 11, 12, 13]);
     }
 }
