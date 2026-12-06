@@ -35,6 +35,18 @@ if [ "${1:-}" = "-w" ]; then
     shift
 fi
 MACHINES="${*:-mac linux windows}"
+# A machine marked down (`slot.py down`, from the agent queue's crew-slots.json: Herbert's rule, when a machine stops
+# answering, reroute and don't hold work for it) isn't run: its line reads "<machine>: skipped (down), owed", and
+# `slot.py owe` adds this commit to the queue's owed-checks.md, to run once it answers. Without slot.py all run.
+SLOT="$HOME/.agents/library/herberts-preferences/scripts/slot.py"
+DOWN=""
+if [ -f "$SLOT" ]; then
+    up=""
+    for m in $MACHINES; do
+        if [ "$m" != mac ] && python3 "$SLOT" down "$m"; then DOWN="$DOWN $m"; else up="$up $m"; fi
+    done
+    MACHINES="${up# }"
+fi
 # The files to test, as a tar stream: the last commit, or with -w every file git would track now.
 send() {
     if [ "$WORKTREE" = 1 ]; then
@@ -67,7 +79,7 @@ esac
 for machine in $MACHINES; do
     case "$machine" in
     mac)
-        (scripts/place-test.sh 2>&1 && node --test scripts/mutants-test.mjs scripts/keep-failed-log-test.mjs 2>&1 && cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets 2>&1
+        (scripts/place-test.sh 2>&1 && node --test scripts/mutants-test.mjs scripts/keep-failed-log-test.mjs scripts/check-down-test.mjs 2>&1 && cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets 2>&1
          echo $? >"$LOGS/mac.status") >"$LOGS/mac.log" 2>&1 &
         ;;
     linux)
@@ -124,4 +136,5 @@ for machine in $MACHINES; do
         grep -E 'panicked|FAILED|^error|failed' "$LOGS/$machine.log" | head -12
     fi
 done
+for m in $DOWN; do python3 "$SLOT" owe "$m" "$ROOT" || failed=1; done
 exit $failed
