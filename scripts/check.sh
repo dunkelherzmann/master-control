@@ -72,7 +72,7 @@ in_slot() {
     if [ -f "$SLOT" ]; then
         if [ "$1" = mac ]; then gb="--gb 6"; else gb=""; fi
         # shellcheck disable=SC2086
-        DIR="$DIR" TAR="$TAR" python3 "$SLOT" run "$1" $gb --who "check.sh $COMMIT $1" -- sh "$ROOT/scripts/check.sh" --phase "$1"
+        DIR="$DIR" TAR="$TAR" python3 "$SLOT" run "$1" $gb --who "check.sh master-control $COMMIT" -- sh "$ROOT/scripts/check.sh" --phase "$1"
     else
         phase "$1"
     fi
