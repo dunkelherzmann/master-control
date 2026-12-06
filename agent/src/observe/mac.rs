@@ -1264,14 +1264,11 @@ pub fn run(directory: &Path) -> io::Result<()> {
         if !recorder.live().is_empty() {
             continue;
         }
-        // Everything known has ended. The sources run behind: what they still hold may name a process nobody saw.
-        if let Some(events) = events.as_ref().filter(|_| !events_gone) {
-            let mut late = Vec::new();
-            let _ = events.settle(Duration::from_secs(5), |event| late.push(event));
-            for event in late {
-                recorder.kernel(event);
-            }
-        }
+        // Everything known has ended. With the system's events nothing is waited for: they are one ordered stream,
+        // so whatever a known process did, the starts of its children included, came before its own end, and what
+        // comes after is about processes that ended or were never ours, which `kernel` leaves out. Waiting for a
+        // marker through a stream running seconds behind only made a stop take that long again (bugs.md,
+        // 2026-12-06). The sandbox's reports are another stream: those are still waited for.
         if let Some(log) = &log {
             if let Ok(pid) = marker() {
                 recorder.ignored.insert(pid);
@@ -1453,6 +1450,54 @@ mod tests {
         assert_eq!(read_line(&es_line(4, "open", r#"{"fflag":1,"file":{"path":"\/a"}}"#, 12, 10), &mut wanted).unwrap().kind, "open");
         read_line(&es_line(5, "exit", r#"{"stat":0}"#, 11, 10), &mut wanted).unwrap();
         assert_eq!(wanted, HashSet::from([10, 12]), "a process that ended isn't wanted: its number may come back");
+    }
+
+    #[test]
+    fn once_every_known_process_has_ended_later_system_events_add_nothing() {
+        let request: Request = serde_json::from_value(json!({"argv": ["x"], "cwd": null, "env": [], "syscalls": "off", "allow": [], "guard": []})).unwrap();
+        let mut recorder = Recorder {
+            store: Store::in_memory().unwrap(),
+            pending: Vec::new(),
+            request,
+            processes: HashMap::new(),
+            ignored: HashSet::new(),
+            arguments: HashMap::new(),
+            queue: -1,
+            reported: HashSet::new(),
+            written: 0,
+            root: 10,
+            root_has_run: true,
+            by_events: true,
+            clock: 0,
+            last_number: None,
+            lost: 0,
+            outcome: Value::Null,
+            crashes: Vec::new(),
+            caught: None,
+            stacks: HashMap::new(),
+            through_launcher: false,
+        };
+        let root = Process { name: "x".into(), parent: Some(1), live: true, introduced: true, ended: false, started_ns: 0, last_ns: 0, forks: VecDeque::new(), last_was_fork: false };
+        recorder.processes.insert(10, root);
+        let event = |number: u64, kind: &str, body: &str, who: u32| parse_event(&es_line(number, kind, body, who, 1)).unwrap();
+        let open = r#"{"fflag":1,"file":{"path":"\/etc\/hosts"}}"#;
+        recorder.kernel(event(1, "fork", r#"{"child":{"audit_token":{"pid":11}}}"#, 10));
+        recorder.kernel(event(2, "open", open, 11));
+        recorder.kernel(event(3, "exit", r#"{"stat":0}"#, 11));
+        recorder.kernel(event(4, "exit", r#"{"stat":0}"#, 10));
+        assert!(recorder.live().is_empty());
+        let ops: Vec<(u32, String)> = recorder.pending.iter().map(|event| (event.pid, event.op.clone())).collect();
+        assert_eq!(ops, [(11, "start".to_string()), (11, "read".to_string()), (11, "exit".to_string()), (10, "exit".to_string())]);
+        // What a stream that runs behind still brings: the ended processes again, a start by one of them, a
+        // program never ours, a start under an ended parent.
+        recorder.kernel(event(5, "open", open, 11));
+        recorder.kernel(event(6, "fork", r#"{"child":{"audit_token":{"pid":13}}}"#, 10));
+        recorder.kernel(event(7, "exit", r#"{"stat":9}"#, 10));
+        recorder.kernel(event(8, "exec", r#"{"args":["y"],"target":{"executable":{"path":"\/bin\/y"}}}"#, 12));
+        recorder.kernel(event(9, "open", open, 500));
+        assert_eq!(recorder.pending.len(), ops.len(), "nothing more is written: {:?}", recorder.pending);
+        assert_eq!(recorder.processes.len(), 2, "and nothing more is followed");
+        assert!(recorder.live().is_empty());
     }
 
     #[test]
