@@ -1204,6 +1204,18 @@ pub fn run(directory: &Path) -> io::Result<()> {
                         }
                     }
                 }
+                // The event reader ended mid-session: nothing tells of the processes' ends any more, so a pid known
+                // only from the events may by now belong to another program. Only what is confirmed ours is killed,
+                // and every end is written now.
+                None if events.is_some() => {
+                    if let Some(status) = recorder.end_all() {
+                        root_status = Some(status);
+                    }
+                    root_status = root_status.or_else(reap);
+                    for pid in recorder.live() {
+                        recorder.exited(pid, if pid == child { root_status } else { None }, now_ns());
+                    }
+                }
                 None => {
                     for pid in recorder.live() {
                         // SAFETY: a plain call. A pid that is already gone is refused harmlessly: the kernel tells of

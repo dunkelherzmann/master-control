@@ -210,7 +210,12 @@ pub fn serve(socket: &Path) -> io::Result<()> {
         return Ok(());
     }
     let _ = fs::remove_file(socket);
-    let listener = UnixListener::bind(socket)?;
+    // Made 0600 from the start: between a bind and a later chmod another user could connect, were the folder shared.
+    // SAFETY: plain calls; only this process's file-creation mask changes, and it is put back at once.
+    let mask = unsafe { libc::umask(0o177) };
+    let bound = UnixListener::bind(socket);
+    unsafe { libc::umask(mask) };
+    let listener = bound?;
     fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
     // A process group of its own: eslogger leaves out what its own group does, and no session's target is in it.
     let mut eslogger = Command::new("sudo").args(["-n", "/usr/bin/eslogger"]).args(EVENT_TYPES).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::inherit()).process_group(0).spawn()?;
