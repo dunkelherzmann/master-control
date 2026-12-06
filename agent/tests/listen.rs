@@ -21,11 +21,15 @@ fn listening() -> Test {
 }
 
 fn tone_file(folder: &Path) -> std::path::PathBuf {
+    sound_file(folder, "tone.wav", HZ, 0.3)
+}
+
+fn sound_file(folder: &Path, name: &str, hz: f64, seconds: f64) -> std::path::PathBuf {
     let rate = 48_000u32;
     let silence = vec![0.0f32; rate as usize / 20];
-    let tone: Vec<f32> = (0..(rate as f64 * 0.3) as usize).map(|i| AMPLITUDE * (2.0 * std::f64::consts::PI * HZ * i as f64 / f64::from(rate)).sin() as f32).collect();
+    let tone: Vec<f32> = (0..(rate as f64 * seconds) as usize).map(|i| AMPLITUDE * (2.0 * std::f64::consts::PI * hz * i as f64 / f64::from(rate)).sin() as f32).collect();
     let samples = [silence.clone(), tone, silence].concat();
-    let path = folder.join("tone.wav");
+    let path = folder.join(name);
     std::fs::write(&path, mc_core::audio::wav(&samples, rate, 1)).unwrap();
     path
 }
@@ -65,8 +69,14 @@ fn a_tone_played_is_heard_with_its_time_level_and_pitch() {
     let started = test.tool("listen_start", json!({ "limit_s": 30 }));
     let id = started["listen"].as_u64().expect("a listening number");
     assert!(started["rate"].as_u64().unwrap() > 0, "{started}");
+    // Something else plays on the machine meanwhile (on Linux, as Herbert's rain videos on the workers do): a 440 Hz
+    // sound, as faint, to the default output. Only the test's own tone may be heard.
+    let other = cfg!(target_os = "linux").then(|| Command::new("pw-play").arg(sound_file(&test.home, "other.wav", 440.0, 2.0)).spawn().expect("pw-play starts"));
     std::thread::sleep(Duration::from_millis(500));
     play(&tone);
+    if let Some(mut other) = other {
+        let _ = other.wait();
+    }
     let heard = test.tool("listen_stop", json!({ "listen": id, "wait_for_sound_s": 10, "threshold_dbfs": -60 }));
     assert_eq!(heard["heard"], true, "{heard}");
     assert_eq!(heard["timed_out"], false, "{heard}");
