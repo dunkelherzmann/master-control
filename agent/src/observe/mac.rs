@@ -1213,9 +1213,14 @@ pub fn run(directory: &Path) -> io::Result<()> {
                 }
             }
         }
+        let round_until = Instant::now() + Duration::from_millis(20);
         match &events {
+            // At most 20 ms a round, however busy the stream: it tells its place every few milliseconds, and a round
+            // that lasted until it fell quiet never got back to the stop (an attached session stopped then came back
+            // `lost`, killed at `observe_stop`'s 15 s).
             Some(events) if !events_gone => loop {
-                match if recorder.pending.is_empty() { events.events.recv_timeout(Duration::from_millis(20)) } else { events.events.try_recv().map_err(|_| RecvTimeoutError::Timeout) } {
+                let wait = round_until.saturating_duration_since(Instant::now());
+                match if recorder.pending.is_empty() { events.events.recv_timeout(wait) } else { events.events.try_recv().map_err(|_| RecvTimeoutError::Timeout) } {
                     Ok(event) => recorder.kernel(event),
                     Err(RecvTimeoutError::Timeout) => break,
                     Err(RecvTimeoutError::Disconnected) => {
@@ -1224,7 +1229,7 @@ pub fn run(directory: &Path) -> io::Result<()> {
                         break;
                     }
                 }
-                if recorder.pending.len() >= 512 {
+                if recorder.pending.len() >= 512 || Instant::now() >= round_until {
                     break;
                 }
             },
@@ -1428,7 +1433,7 @@ mod tests {
     #[test]
     fn a_stop_ends_what_the_events_have_not_told_of_yet_and_nothing_else() {
         // The target has started two programs that sleep; the session knows only the target.
-        let target = Command::new("/bin/sh").args(["-c", "/bin/sleep 60 & /bin/sleep 61 & wait"]).stdin(Stdio::null()).spawn().unwrap();
+        let mut target = Command::new("/bin/sh").args(["-c", "/bin/sleep 60 & /bin/sleep 61 & wait"]).stdin(Stdio::null()).spawn().unwrap();
         let root = target.id();
         let until = Instant::now() + Duration::from_secs(10);
         while children(root).len() < 2 {
@@ -1461,6 +1466,8 @@ mod tests {
         recorder.kernel(event(2, "fork", &format!(r#"{{"child":{{"audit_token":{{"pid":{child}}}}}}}"#), root));
         let starts = recorder.pending.iter().filter(|event| event.pid == child && event.op == "start").count();
         assert_eq!(starts, 1);
+        // Its status was taken by the stop: this only tells the type so.
+        let _ = target.wait();
     }
 
     #[test]
