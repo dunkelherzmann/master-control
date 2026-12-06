@@ -48,7 +48,9 @@ impl OwnOutput {
         if !cfg!(target_os = "linux") {
             return None;
         }
-        let name = format!("mc-listen-test-{}", std::process::id());
+        // A name per test, so the next test never takes the last one's output for its own while it goes.
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let name = format!("mc-listen-test-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
         let mut holder = Command::new("pw-cli").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("pw-cli starts");
         let mut input = holder.stdin.take().expect("piped");
         let make = format!("create-node adapter {{ factory.name=support.null-audio-sink node.name={name} media.class=Audio/Sink audio.position=[FL FR] }}\n");
