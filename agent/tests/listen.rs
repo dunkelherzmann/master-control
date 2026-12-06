@@ -1,11 +1,12 @@
 //! Listening: the agent records what the machine plays while the test plays a faint tone, and says what it heard.
 //! The tone is 880 Hz, 0.3 s, at -40 dBFS: quiet, in case the speakers are on. On the Mac the tone plays only with
-//! MC_MAC_AUDIO_TESTS=1 (Mac tests must not really act; see CLAUDE.md).
+//! MC_MAC_AUDIO_TESTS=1 (Mac tests must not really act; see CLAUDE.md). On Linux the tone plays to an output of the
+//! test's own, which the agent records, so whatever else plays on the machine isn't heard.
 
 mod common;
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::Duration;
 
 use common::Test;
@@ -34,10 +35,55 @@ fn sound_file(folder: &Path, name: &str, hz: f64, seconds: f64) -> std::path::Pa
     path
 }
 
-/// Plays a sound file the system's own way, to its default output, and waits until it has played.
-fn play(path: &Path) {
+/// On Linux, a silent output of the test's own (a PipeWire null sink) that the agent's recorder is pointed at through
+/// PIPEWIRE_PROPS, which its pw-record inherits. The output goes when its pw-cli does, even if the test dies.
+struct OwnOutput {
+    name: String,
+    holder: Child,
+    _input: ChildStdin,
+}
+
+impl OwnOutput {
+    fn new() -> Option<OwnOutput> {
+        if !cfg!(target_os = "linux") {
+            return None;
+        }
+        let name = format!("mc-listen-test-{}", std::process::id());
+        let mut holder = Command::new("pw-cli").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("pw-cli starts");
+        let mut input = holder.stdin.take().expect("piped");
+        let make = format!("create-node adapter {{ factory.name=support.null-audio-sink node.name={name} media.class=Audio/Sink audio.position=[FL FR] }}\n");
+        std::io::Write::write_all(&mut input, make.as_bytes()).expect("pw-cli takes the command");
+        let output = OwnOutput { name, holder, _input: input };
+        let listed = format!("node.name = \"{}\"", output.name);
+        for _ in 0..50 {
+            let nodes = Command::new("pw-cli").args(["ls", "Node"]).output().expect("pw-cli lists the nodes");
+            if String::from_utf8_lossy(&nodes.stdout).contains(&listed) {
+                std::env::set_var("PIPEWIRE_PROPS", format!("{{ target.object={} }}", output.name));
+                return Some(output);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("the test's own output {} didn't appear", output.name);
+    }
+}
+
+impl Drop for OwnOutput {
+    fn drop(&mut self) {
+        std::env::remove_var("PIPEWIRE_PROPS");
+        let _ = self.holder.kill();
+        let _ = self.holder.wait();
+    }
+}
+
+/// Plays a sound file the system's own way, to the test's own output on Linux (else the default one), and waits until
+/// it has played.
+fn play(path: &Path, own: Option<&OwnOutput>) {
     let status = if cfg!(target_os = "linux") {
-        Command::new("pw-play").arg(path).status()
+        let mut player = Command::new("pw-play");
+        if let Some(own) = own {
+            player.args(["--target", &own.name]);
+        }
+        player.arg(path).status()
     } else if cfg!(windows) {
         Command::new("powershell").args(["-NoProfile", "-Command", &format!("(New-Object Media.SoundPlayer '{}').PlaySync()", path.display())]).status()
     } else {
@@ -65,15 +111,16 @@ fn a_tone_played_is_heard_with_its_time_level_and_pitch() {
     }
     let _turn = common::desktop_turn();
     let test = listening();
+    let own = OwnOutput::new();
     let tone = tone_file(&test.home);
     let started = test.tool("listen_start", json!({ "limit_s": 30 }));
     let id = started["listen"].as_u64().expect("a listening number");
     assert!(started["rate"].as_u64().unwrap() > 0, "{started}");
     // Something else plays on the machine meanwhile (on Linux, as Herbert's rain videos on the workers do): a 440 Hz
     // sound, as faint, to the default output. Only the test's own tone may be heard.
-    let other = cfg!(target_os = "linux").then(|| Command::new("pw-play").arg(sound_file(&test.home, "other.wav", 440.0, 2.0)).spawn().expect("pw-play starts"));
+    let other = cfg!(target_os = "linux").then(|| Command::new("pw-play").env_remove("PIPEWIRE_PROPS").arg(sound_file(&test.home, "other.wav", 440.0, 2.0)).spawn().expect("pw-play starts"));
     std::thread::sleep(Duration::from_millis(500));
-    play(&tone);
+    play(&tone, own.as_ref());
     if let Some(mut other) = other {
         let _ = other.wait();
     }
@@ -106,6 +153,7 @@ fn silence_is_heard_as_nothing_and_waiting_for_a_sound_times_out() {
     }
     let _turn = common::desktop_turn();
     let test = listening();
+    let _own = OwnOutput::new();
     let id = test.tool("listen_start", json!({}))["listen"].as_u64().unwrap();
     // A threshold above anything a quiet machine plays.
     let heard = test.tool("listen_stop", json!({ "listen": id, "wait_for_sound_s": 1, "threshold_dbfs": -1 }));
