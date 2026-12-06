@@ -329,7 +329,7 @@ marked *found in testing*.
   `a_session_stopped_at_once_says_its_target_was_killed` and `a_running_program_is_followed_and_left_running` failed in
   every run: a session ends only once the system's events have caught up with the target's end, and they fall further
   behind every second, past `observe_stop`'s 15 s. Not seen in normal runs. One `eslogger` shared by every session on
-  the machine would cut the load to a twelfth. **Part done (#PR):** one `eslogger` per Mac now, and a stop ends what
+  the machine would cut the load to a twelfth. **Part done (#76):** one `eslogger` per Mac now, and a stop ends what
   it started and confirms it with the system instead of waiting for the events; under this stress the two stop tests
   now pass (3 of 3 runs; 3 of 3 failed before). **Still open:** `eslogger` itself can't keep up with that load: alone,
   writing to `/dev/null`, it used a whole core (106%) and managed about 17,000 lines a second, falling 0.9 s further
