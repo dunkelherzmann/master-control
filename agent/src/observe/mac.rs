@@ -455,6 +455,17 @@ impl Recorder {
         status
     }
 
+    /// Ends the session once the system's event reader has gone mid-session. Nothing tells of the processes' ends any
+    /// more, so a number known only from the events may by now be another program's: only what is confirmed ours is
+    /// killed (`end_all`), and every end is written now. Returns the target's status, if known.
+    fn end_without_events(&mut self, status: Option<libc::c_int>, reap: impl FnOnce() -> Option<libc::c_int>) -> Option<libc::c_int> {
+        let status = self.end_all().or(status).or_else(reap);
+        for pid in self.live() {
+            self.exited(pid, if pid == self.root { status } else { None }, now_ns());
+        }
+        status
+    }
+
     /// Takes in a process found running, and whatever it has started in the meantime.
     fn adopt(&mut self, pid: u32, parent: u32) {
         if self.processes.contains_key(&pid) || self.ignored.contains(&pid) {
@@ -1207,15 +1218,7 @@ pub fn run(directory: &Path) -> io::Result<()> {
                 // The event reader ended mid-session: nothing tells of the processes' ends any more, so a pid known
                 // only from the events may by now belong to another program. Only what is confirmed ours is killed,
                 // and every end is written now.
-                None if events.is_some() => {
-                    if let Some(status) = recorder.end_all() {
-                        root_status = Some(status);
-                    }
-                    root_status = root_status.or_else(reap);
-                    for pid in recorder.live() {
-                        recorder.exited(pid, if pid == child { root_status } else { None }, now_ns());
-                    }
-                }
+                None if events.is_some() => root_status = recorder.end_without_events(root_status, reap),
                 None => {
                     for pid in recorder.live() {
                         // SAFETY: a plain call. A pid that is already gone is refused harmlessly: the kernel tells of
@@ -1480,6 +1483,29 @@ mod tests {
         assert_eq!(starts, 1);
         // Its status was taken by the stop: this only tells the type so.
         let _ = target.wait();
+    }
+
+    /// The Reviewer's case on #76: the event reader ended mid-session, and a number the session knew from the events
+    /// now belongs to another program. The stop must leave that one alone, still end the target, and leave nothing live.
+    #[test]
+    fn a_stop_after_the_event_reader_ended_kills_only_what_is_ours() {
+        let mut target = Command::new("/bin/sleep").arg("60").stdin(Stdio::null()).spawn().unwrap();
+        let root = target.id();
+        let mut stranger = Command::new("/bin/sleep").arg("62").spawn().unwrap();
+        let mut recorder = recorder(root);
+        let process = Process { name: "old".into(), parent: Some(root), live: true, introduced: true, ended: false, started_ns: 1, last_ns: 0, forks: VecDeque::new(), last_was_fork: false };
+        recorder.processes.insert(stranger.id(), process);
+
+        let status = recorder.end_without_events(None, || None);
+        // A signal lands as the process next runs.
+        std::thread::sleep(Duration::from_millis(200));
+        let ran_on = stranger.try_wait().unwrap().is_none();
+        let _ = stranger.kill();
+        let _ = stranger.wait();
+        assert!(ran_on, "the stranger runs on");
+        assert!(recorder.live().is_empty(), "every end is written: {:?}", recorder.live());
+        let status = status.or_else(|| target.try_wait().unwrap().map(std::os::unix::process::ExitStatusExt::into_raw));
+        assert_eq!(status.map(|status| libc::WTERMSIG(status)), Some(libc::SIGKILL), "the target was killed");
     }
 
     #[test]
