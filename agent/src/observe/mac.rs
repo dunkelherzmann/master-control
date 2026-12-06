@@ -23,13 +23,13 @@ use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use mc_core::{Class, Event, Store};
 use serde_json::{json, Value};
 
+use super::mac_events::{parse_time, Events, Kernel};
 use super::{covers, Request};
 
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -53,8 +53,6 @@ const PROFILE: &str = "(version 1)
 (allow mach-lookup (with report))
 ";
 
-const EVENT_TYPES: [&str; 13] = ["exec", "fork", "exit", "open", "close", "create", "unlink", "rename", "truncate", "link", "setmode", "uipc_connect", "uipc_bind"];
-
 fn now_ns() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos() as u64)
 }
@@ -71,32 +69,6 @@ struct Report {
     what: String,
 }
 
-/// `2026-11-11 15:13:15.373124+0100`, as the log writes it, in nanoseconds since 1970.
-fn parse_time(text: &str) -> Option<u64> {
-    let (date, rest) = text.split_once(' ')?;
-    let zone_at = rest.rfind(['+', '-'])?;
-    let (clock, zone) = rest.split_at(zone_at);
-    let mut date = date.split('-').map(|part| part.parse::<i64>().ok());
-    let (year, month, day) = (date.next()??, date.next()??, date.next()??);
-    let (whole, fraction) = clock.split_once('.').unwrap_or((clock, ""));
-    let mut clock = whole.split(':').map(|part| part.parse::<i64>().ok());
-    let (hour, minute, second) = (clock.next()??, clock.next()??, clock.next()??);
-    let nanoseconds = format!("{fraction:0<9}").get(..9)?.parse::<i64>().ok()?;
-    let offset = {
-        let digits = zone.get(1..5)?;
-        let minutes = digits[..2].parse::<i64>().ok()? * 60 + digits[2..].parse::<i64>().ok()?;
-        if zone.starts_with('-') { -minutes } else { minutes }
-    };
-    // Days since 1970 for a date of the usual calendar.
-    let (year, month) = if month <= 2 { (year - 1, month + 9) } else { (year, month - 3) };
-    let era = year.div_euclid(400);
-    let year_of_era = year.rem_euclid(400);
-    let day_of_year = (153 * month + 2) / 5 + day - 1;
-    let days = era * 146_097 + year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year - 719_468;
-    let seconds = days * 86_400 + hour * 3_600 + minute * 60 + second - offset * 60;
-    u64::try_from(seconds * 1_000_000_000 + nanoseconds).ok()
-}
-
 /// `Sandbox: cat(9451) allow file-read-data /tmp/a.txt` → the name, the pid, the operation and what it was done to.
 fn parse_message(message: &str) -> Option<(String, u32, String, String)> {
     let body = message.strip_prefix("Sandbox: ")?;
@@ -106,74 +78,6 @@ fn parse_message(message: &str) -> Option<(String, u32, String, String)> {
     let pid = who[open + 1..].parse().ok()?;
     let (op, what) = rest.split_once(' ').unwrap_or((rest, ""));
     Some((who[..open].to_string(), pid, op.to_string(), what.trim_end().to_string()))
-}
-
-/// One Endpoint Security event, as `eslogger` writes it.
-struct Kernel {
-    time_ns: u64,
-    pid: u32,
-    tid: u32,
-    kind: String,
-    body: Value,
-    /// The event's number among all this reader was sent: a jump means some were lost.
-    number: u64,
-}
-
-fn parse_event(line: &str) -> Option<Kernel> {
-    let mut entry: Value = serde_json::from_str(line).ok()?;
-    let time_ns = parse_time(&entry["time"].as_str()?.replace('T', " ").replace('Z', "+0000"))?;
-    let (kind, body) = entry["event"].as_object_mut()?.iter_mut().next().map(|(kind, body)| (kind.clone(), body.take()))?;
-    Some(Kernel {
-        time_ns,
-        pid: entry["process"]["audit_token"]["pid"].as_u64()? as u32,
-        tid: entry["thread"]["thread_id"].as_u64().unwrap_or(0) as u32,
-        kind,
-        body,
-        number: entry["global_seq_num"].as_u64().unwrap_or(0),
-    })
-}
-
-/// The numbers that follow `key` in a line (`"pid":` → every pid it names), found without parsing it.
-fn numbers_after<'a>(line: &'a str, key: &'a str) -> impl Iterator<Item = u64> + 'a {
-    line.match_indices(key).filter_map(move |(at, _)| {
-        let rest = &line[at + key.len()..];
-        rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())].parse().ok()
-    })
-}
-
-/// Reads one line of `eslogger`, which tells of every process on the machine: more than a test build can parse
-/// while the machine is busy, so a session fell behind and its events came too late (bugs.md, 2026-11-26). A line
-/// is parsed only when it names a wanted process (as the one acting, its parent or a child it made) or tells of a
-/// process starting or ending; of every other line only its number and time are taken, by which the recorder counts
-/// lost events and orders the sandbox's reports. `wanted` grows with what a wanted process starts and loses what
-/// ends.
-fn read_line(line: &str, wanted: &mut HashSet<u32>) -> Option<Kernel> {
-    let process_event = ["fork", "exec", "exit"].iter().any(|kind| line.contains(&format!(r#""event":{{"{kind}":"#)));
-    let named = numbers_after(line, r#""pid":"#).any(|pid| u32::try_from(pid).is_ok_and(|pid| wanted.contains(&pid)));
-    if !process_event && !named {
-        let number = numbers_after(line, r#""global_seq_num":"#).next();
-        let time = line.split_once(r#""time":""#).and_then(|(_, rest)| rest.split_once('"')).and_then(|(time, _)| parse_time(&time.replace('T', " ").replace('Z', "+0000")));
-        if let (Some(number), Some(time_ns)) = (number, time) {
-            return Some(Kernel { time_ns, pid: 0, tid: 0, kind: String::new(), body: Value::Null, number });
-        }
-    }
-    let event = parse_event(line)?;
-    match event.kind.as_str() {
-        "fork" if wanted.contains(&event.pid) => {
-            if let Some(child) = event.body["child"]["audit_token"]["pid"].as_u64() {
-                wanted.insert(child as u32);
-            }
-        }
-        // A program started with posix_spawn has no fork event: it is wanted when its parent is.
-        "exec" if named => {
-            wanted.insert(event.pid);
-        }
-        "exit" => {
-            wanted.remove(&event.pid);
-        }
-        _ => {}
-    }
-    Some(event)
 }
 
 /// A file as an event names it: one that exists, or a name in a folder for one about to.
@@ -200,6 +104,9 @@ struct Seen {
     parent: u32,
     name: String,
     started_ns: u64,
+    /// Ended, and waiting for its parent to take its status.
+    zombie: bool,
+    stopped: bool,
 }
 
 fn text_of(characters: &[libc::c_char]) -> String {
@@ -216,7 +123,8 @@ fn look(pid: u32) -> Option<Seen> {
         (libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast::<c_void>(), size) == size).then_some(info)?
     };
     let name = Some(text_of(&info.pbi_name)).filter(|name| !name.is_empty()).unwrap_or_else(|| text_of(&info.pbi_comm));
-    Some(Seen { parent: info.pbi_ppid, name, started_ns: info.pbi_start_tvsec * 1_000_000_000 + info.pbi_start_tvusec * 1_000 })
+    let started_ns = info.pbi_start_tvsec * 1_000_000_000 + info.pbi_start_tvusec * 1_000;
+    Some(Seen { parent: info.pbi_ppid, name, started_ns, zombie: info.pbi_status == libc::SZOMB, stopped: info.pbi_status == libc::SSTOP })
 }
 
 fn children(pid: u32) -> Vec<u32> {
@@ -375,8 +283,9 @@ struct Recorder {
     by_events: bool,
     /// The time of the last system event taken in.
     clock: u64,
-    last_number: Option<u64>,
     lost: u64,
+    /// What a stop has ended (or found ended already) itself, without waiting for the events to tell.
+    ended_by_stop: HashSet<u32>,
     /// How the target itself ended.
     outcome: Value,
     /// Crashes whose report from the system is still awaited.
@@ -449,6 +358,114 @@ impl Recorder {
 
     fn live(&self) -> Vec<u32> {
         self.processes.iter().filter(|(_, process)| process.live).map(|(&pid, _)| pid).collect()
+    }
+
+    /// Whether `pid` is still the process the session knew by it, and not ended: once a process has ended its number
+    /// can be given to another program, which a stop must never touch. The target is our own child, whose number
+    /// stays ours until its status is taken.
+    fn still_ours(&self, pid: u32) -> bool {
+        let Some(seen) = look(pid) else { return false };
+        if seen.zombie {
+            return false;
+        }
+        pid == self.root || self.processes.get(&pid).is_some_and(|process| process.started_ns.abs_diff(seen.started_ns) < 2_000_000_000)
+    }
+
+    /// Ends everything of the session that is still running, without waiting for the system's events to tell: each
+    /// process is first frozen, so it can start nothing more, then what it had already started is looked up and
+    /// frozen too, until nothing new turns up; then all are killed and each death is confirmed by the system itself.
+    /// The events run seconds behind on a busy machine, so a process started just before the stop may not be known
+    /// from them yet: this finds it all the same. Returns the target's status when it was taken here.
+    fn end_all(&mut self) -> Option<libc::c_int> {
+        let mut frozen: Vec<u32> = Vec::new();
+        loop {
+            let found: Vec<u32> = self.live().into_iter().filter(|pid| !self.ended_by_stop.contains(pid) && !frozen.contains(pid)).collect();
+            if found.is_empty() {
+                break;
+            }
+            for &pid in &found {
+                if self.still_ours(pid) {
+                    // SAFETY: a plain call on a process just checked to be ours.
+                    unsafe { libc::kill(pid as libc::pid_t, libc::SIGSTOP) };
+                    frozen.push(pid);
+                } else {
+                    // Ended already: its end comes through the events, or is told once they have caught up.
+                    self.ended_by_stop.insert(pid);
+                }
+            }
+            // A signal takes effect as the process next runs; what it starts until then is still to be found.
+            let until = Instant::now() + Duration::from_millis(500);
+            while Instant::now() < until && found.iter().any(|&pid| look(pid).is_some_and(|seen| !seen.stopped && !seen.zombie)) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            for &pid in &found {
+                for child in children(pid) {
+                    // An ended entry is another process's whose number was given again.
+                    if self.processes.get(&child).is_some_and(|known| !known.ended) || self.ignored.contains(&child) {
+                        continue;
+                    }
+                    self.ended_by_stop.remove(&child);
+                    let seen = look(child);
+                    let now = now_ns();
+                    let process = Process {
+                        name: seen.as_ref().map(|seen| seen.name.clone()).unwrap_or_default(),
+                        parent: Some(pid),
+                        live: true,
+                        introduced: false,
+                        ended: false,
+                        started_ns: seen.map_or(now, |seen| seen.started_ns),
+                        last_ns: now,
+                        forks: VecDeque::new(),
+                        last_was_fork: false,
+                    };
+                    self.processes.insert(child, process);
+                }
+            }
+        }
+        for &pid in &frozen {
+            // SAFETY: a plain call on a frozen process of ours.
+            unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        }
+        let mut status = None;
+        let mut waiting = frozen.clone();
+        let until = Instant::now() + Duration::from_secs(2);
+        while !waiting.is_empty() && Instant::now() < until {
+            waiting.retain(|&pid| {
+                if pid != self.root {
+                    return self.still_ours(pid);
+                }
+                let mut taken = 0;
+                // SAFETY: asks about our own child without waiting; the status is a local.
+                match unsafe { libc::waitpid(pid as libc::pid_t, &mut taken, libc::WNOHANG) } {
+                    0 => true,
+                    got if got == pid as libc::pid_t => {
+                        status = Some(taken);
+                        false
+                    }
+                    // Taken already.
+                    _ => false,
+                }
+            });
+            if !waiting.is_empty() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        if !waiting.is_empty() {
+            eprintln!("observe-run: these didn't end when killed: {waiting:?}");
+        }
+        self.ended_by_stop.extend(frozen);
+        status
+    }
+
+    /// Ends the session once the system's event reader has gone mid-session. Nothing tells of the processes' ends any
+    /// more, so a number known only from the events may by now be another program's: only what is confirmed ours is
+    /// killed (`end_all`), and every end is written now. Returns the target's status, if known.
+    fn end_without_events(&mut self, status: Option<libc::c_int>, reap: impl FnOnce() -> Option<libc::c_int>) -> Option<libc::c_int> {
+        let status = self.end_all().or(status).or_else(reap);
+        for pid in self.live() {
+            self.exited(pid, if pid == self.root { status } else { None }, now_ns());
+        }
+        status
     }
 
     /// Takes in a process found running, and whatever it has started in the meantime.
@@ -650,9 +667,7 @@ impl Recorder {
 
     /// One of the system's events: taken in when it is about the target or something it started.
     fn kernel(&mut self, event: Kernel) {
-        if let Some(last) = self.last_number.replace(event.number) {
-            self.lost += event.number.saturating_sub(last + 1);
-        }
+        self.lost = self.lost.max(event.lost);
         self.clock = self.clock.max(event.time_ns);
         let (pid, time, body) = (event.pid, event.time_ns, &event.body);
         if !self.processes.contains_key(&pid) || self.processes[&pid].ended {
@@ -663,6 +678,14 @@ impl Recorder {
         match event.kind.as_str() {
             "fork" => {
                 let Some(child) = body["child"]["audit_token"]["pid"].as_u64().map(|child| child as u32) else { return };
+                // Found already by a stop, which ended it before this event came: its start is written now. An entry
+                // that has ended is another process's, whose number was given again: this is a new one.
+                if let Some(known) = self.processes.get_mut(&child).filter(|known| !known.ended) {
+                    known.started_ns = time;
+                    self.introduce(child, time);
+                    return;
+                }
+                self.ended_by_stop.remove(&child);
                 let name = self.processes[&pid].name.clone();
                 let process = Process { name, parent: Some(pid), live: true, introduced: true, ended: false, started_ns: time, last_ns: time, forks: VecDeque::new(), last_was_fork: false };
                 self.processes.insert(child, process);
@@ -885,64 +908,20 @@ impl Drop for Log {
     }
 }
 
-/// The system's Endpoint Security events, read from `eslogger` running as root.
-struct Events {
-    child: Child,
-    events: Receiver<Kernel>,
+/// Starts programs that do nothing and waits for the event of one's start: everything before it has arrived by
+/// then. Events that come first are handed to `each`. False when none came in time.
+fn settle(events: &Events, wait: Duration, each: impl FnMut(Kernel)) -> io::Result<bool> {
+    let start = || {
+        let mut child = Command::new("/usr/bin/true").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+        child.wait()?;
+        Ok(child.id())
+    };
+    await_marker(&events.events, wait, MARKER_EVERY, start, |event, markers| event.kind == "exec" && markers.contains(&event.pid), each)
+        .map_err(|error| if error.kind() == io::ErrorKind::BrokenPipe { io::Error::other("the system's event reader ended") } else { error })
 }
 
-impl Events {
-    /// Starts reading the system's events; only those about the `wanted` processes are read in full (`read_line`).
-    fn start(wanted: Arc<Mutex<HashSet<u32>>>) -> io::Result<Events> {
-        use std::os::unix::process::CommandExt;
-        // A process group of its own: eslogger leaves out what its own group does, and the target must not be in it.
-        let mut child = Command::new("sudo").args(["-n", "/usr/bin/eslogger"]).args(EVENT_TYPES).stdin(Stdio::null()).stdout(Stdio::piped()).process_group(0).spawn()?;
-        let output = child.stdout.take().expect("piped");
-        let (sender, events) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(output).lines().map_while(Result::ok) {
-                let read = read_line(&line, &mut wanted.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
-                if let Some(event) = read {
-                    if sender.send(event).is_err() {
-                        break;
-                    }
-                }
-            }
-        });
-        Ok(Events { child, events })
-    }
-
-    /// Starts programs that do nothing and waits for the event of one's start: everything before it has arrived
-    /// by then. Events that come first are handed to `each`. False when none came in time.
-    fn settle(&self, wait: Duration, each: impl FnMut(Kernel)) -> io::Result<bool> {
-        let start = || {
-            let mut child = Command::new("/usr/bin/true").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
-            child.wait()?;
-            Ok(child.id())
-        };
-        await_marker(&self.events, wait, MARKER_EVERY, start, |event, markers| event.kind == "exec" && markers.contains(&event.pid), each)
-            .map_err(|error| if error.kind() == io::ErrorKind::BrokenPipe { io::Error::other("the system's event reader ended") } else { error })
-    }
-}
-
-impl Drop for Events {
-    fn drop(&mut self) {
-        // It runs as root, so only root can end it: first asked, then made to.
-        let group = format!("-{}", self.child.id());
-        for signal in ["-TERM", "-KILL"] {
-            let quiet = |command: &mut Command| command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-            let _ = quiet(Command::new("sudo").args(["-n", "/bin/kill", signal, "--", &group]));
-            let _ = quiet(Command::new("sudo").args(["-n", "/bin/kill", signal, &self.child.id().to_string()]));
-            let until = Instant::now() + Duration::from_secs(2);
-            while Instant::now() < until {
-                if !matches!(self.child.try_wait(), Ok(None)) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }
-    }
-}
+/// How long a stop may take before the session is written up with what has come: well inside `observe_stop`'s 15 s.
+const STOP_WAIT: Duration = Duration::from_secs(10);
 
 /// Whether this user may become root without being asked: what the system's events need.
 fn has_root() -> bool {
@@ -1056,26 +1035,24 @@ pub fn run(directory: &Path) -> io::Result<()> {
     // Why the system's events aren't the source although this user may become root: told in the answer.
     let mut events_error = None;
     // This process (what it starts: the target, the markers), and a program followed from outside with everything it
-    // has started so far, however deep; what they start later is added as it starts (`read_line`). The walk is made
-    // again once the events come, for what was started while the reader got going.
-    let wanted = Arc::new(Mutex::new(HashSet::from([std::process::id()])));
+    // has started so far, however deep; what they start later is followed as it starts (`mac_events::wants`). The
+    // walk is made again once the events come, for what was started while the reader got going.
     let walk = || {
-        let mut wanted = wanted.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let (mut below, mut seen): (Vec<u32>, HashSet<u32>) = (attach.into_iter().collect(), HashSet::new());
+        let (mut below, mut seen): (Vec<u32>, Vec<u32>) = (attach.into_iter().collect(), vec![std::process::id()]);
         while let Some(pid) = below.pop() {
-            if seen.insert(pid) {
-                wanted.insert(pid);
+            if !seen.contains(&pid) {
+                seen.push(pid);
                 below.extend(children(pid));
             }
         }
+        seen
     };
-    walk();
     let events = if has_root() {
-        let ready = Events::start(wanted.clone()).and_then(|events| {
-            if !events.settle(Duration::from_secs(8), |_| {})? {
+        let ready = Events::start(&walk()).and_then(|events| {
+            if !settle(&events, Duration::from_secs(8), |_| {})? {
                 return Err(io::Error::other("none of the system's events arrived in time"));
             }
-            walk();
+            events.want(&walk())?;
             Ok(events)
         });
         match ready {
@@ -1148,8 +1125,8 @@ pub fn run(directory: &Path) -> io::Result<()> {
         root_has_run: attach.is_some(),
         by_events: events.is_some(),
         clock: 0,
-        last_number: None,
         lost: 0,
+        ended_by_stop: HashSet::new(),
         outcome: Value::Null,
         crashes: Vec::new(),
         caught,
@@ -1203,6 +1180,8 @@ pub fn run(directory: &Path) -> io::Result<()> {
     write_state(directory, &json!({ "state": "running", "pid": child, "tracer": std::process::id() }));
 
     let mut stopped = false;
+    let mut stop_by: Option<Instant> = None;
+    let mut root_status = None;
     let mut events_gone = false;
     let mut held: VecDeque<Report> = VecDeque::new();
     loop {
@@ -1214,14 +1193,53 @@ pub fn run(directory: &Path) -> io::Result<()> {
             break;
         }
         if stopped {
-            for pid in recorder.live() {
-                // SAFETY: a plain call. A pid that is already gone is refused harmlessly.
-                unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+            match events.as_ref().filter(|_| !events_gone) {
+                Some(events) => {
+                    let by = *stop_by.get_or_insert_with(|| Instant::now() + STOP_WAIT);
+                    // Enough is kept for the sandbox's last reports and the write-up.
+                    let events_by = by - Duration::from_secs(2);
+                    if let Some(status) = recorder.end_all() {
+                        root_status = Some(status);
+                    }
+                    // What happened up to now, the ends just made included, has come once a marker started now has.
+                    let mut late = Vec::new();
+                    let settled = settle(events, events_by.saturating_duration_since(Instant::now()), |event| late.push(event)).unwrap_or(false);
+                    for event in late {
+                        recorder.kernel(event);
+                    }
+                    // Something the events told of only now, started before the stop by a process that had already
+                    // ended (so no lookup found it), is ended in another round, while there is time.
+                    let unended = recorder.live().iter().any(|pid| !recorder.ended_by_stop.contains(pid));
+                    if !(unended && Instant::now() < events_by) {
+                        if !settled {
+                            eprintln!("observe-run: the system's events didn't catch up with the stop in time; ends they didn't tell are written as unknown");
+                        }
+                        for pid in recorder.live() {
+                            recorder.exited(pid, if pid == child { root_status } else { None }, now_ns());
+                        }
+                    }
+                }
+                // The event reader ended mid-session: nothing tells of the processes' ends any more, so a pid known
+                // only from the events may by now belong to another program. Only what is confirmed ours is killed,
+                // and every end is written now.
+                None if events.is_some() => root_status = recorder.end_without_events(root_status, reap),
+                None => {
+                    for pid in recorder.live() {
+                        // SAFETY: a plain call. A pid that is already gone is refused harmlessly: the kernel tells of
+                        // each end at once here, so a live pid is still the process it was.
+                        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+                    }
+                }
             }
         }
+        let round_until = Instant::now() + Duration::from_millis(20);
         match &events {
+            // At most 20 ms a round, however busy the stream: it tells its place every few milliseconds, and a round
+            // that lasted until it fell quiet never got back to the stop (an attached session stopped then came back
+            // `lost`, killed at `observe_stop`'s 15 s).
             Some(events) if !events_gone => loop {
-                match if recorder.pending.is_empty() { events.events.recv_timeout(Duration::from_millis(20)) } else { events.events.try_recv().map_err(|_| RecvTimeoutError::Timeout) } {
+                let wait = round_until.saturating_duration_since(Instant::now());
+                match if recorder.pending.is_empty() { events.events.recv_timeout(wait) } else { events.events.try_recv().map_err(|_| RecvTimeoutError::Timeout) } {
                     Ok(event) => recorder.kernel(event),
                     Err(RecvTimeoutError::Timeout) => break,
                     Err(RecvTimeoutError::Disconnected) => {
@@ -1230,7 +1248,7 @@ pub fn run(directory: &Path) -> io::Result<()> {
                         break;
                     }
                 }
-                if recorder.pending.len() >= 512 {
+                if recorder.pending.len() >= 512 || Instant::now() >= round_until {
                     break;
                 }
             },
@@ -1264,18 +1282,16 @@ pub fn run(directory: &Path) -> io::Result<()> {
         if !recorder.live().is_empty() {
             continue;
         }
-        // Everything known has ended. The sources run behind: what they still hold may name a process nobody saw.
-        if let Some(events) = events.as_ref().filter(|_| !events_gone) {
-            let mut late = Vec::new();
-            let _ = events.settle(Duration::from_secs(5), |event| late.push(event));
-            for event in late {
-                recorder.kernel(event);
-            }
-        }
+        // Everything known has ended. With the system's events nothing more is waited for: they are one ordered
+        // stream, so whatever a known process did, the starts of its children included, came before its own end, and
+        // what comes after is about processes that ended or were never ours, which `kernel` leaves out (bugs.md,
+        // 2026-12-06). The sandbox's reports are another stream, which runs behind: what it still holds may name a
+        // process nobody saw.
         if let Some(log) = &log {
             if let Ok(pid) = marker() {
                 recorder.ignored.insert(pid);
-                let until = Instant::now() + Duration::from_secs(5);
+                let wait = stop_by.map_or(Duration::from_secs(5), |by| by.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(500), Duration::from_secs(5)));
+                let until = Instant::now() + wait;
                 while let Ok(report) = log.reports.recv_timeout(until.saturating_duration_since(Instant::now())) {
                     if report.pid == pid {
                         break;
@@ -1321,10 +1337,10 @@ pub fn run(directory: &Path) -> io::Result<()> {
     if !(stopped && attach.is_some()) {
         recorder.finish();
     }
-    if let (true, Some(status)) = (recorder.outcome.is_null(), reaped) {
+    if let (true, Some(status)) = (recorder.outcome.is_null(), reaped.or(root_status)) {
         recorder.outcome = if libc::WIFEXITED(status) { json!({ "exit_code": libc::WEXITSTATUS(status) }) } else { json!({ "signal": signal_name(libc::WTERMSIG(status)) }) };
     }
-    if recorder.outcome.is_null() && reaped.is_none() && stopped && attach.is_none() {
+    if recorder.outcome.is_null() && reaped.or(root_status).is_none() && stopped && attach.is_none() {
         // A stopped session whose target nothing has told the end of: it is ended now, and its own status read, so
         // the answer is what really happened, not a guess.
         // SAFETY: plain calls on our own child; a pid that is already gone is refused harmlessly.
@@ -1369,6 +1385,167 @@ pub fn run(directory: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::observe::mac_events::parse_event;
+
+    fn recorder(root: u32) -> Recorder {
+        let request: Request = serde_json::from_value(json!({"argv": ["x"], "cwd": null, "env": [], "syscalls": "off", "allow": [], "guard": []})).unwrap();
+        let mut recorder = Recorder {
+            store: Store::in_memory().unwrap(),
+            pending: Vec::new(),
+            request,
+            processes: HashMap::new(),
+            ignored: HashSet::new(),
+            arguments: HashMap::new(),
+            queue: -1,
+            reported: HashSet::new(),
+            written: 0,
+            root,
+            root_has_run: true,
+            by_events: true,
+            clock: 0,
+            lost: 0,
+            ended_by_stop: HashSet::new(),
+            outcome: Value::Null,
+            crashes: Vec::new(),
+            caught: None,
+            stacks: HashMap::new(),
+            through_launcher: false,
+        };
+        let started_ns = look(root).map_or(0, |seen| seen.started_ns);
+        recorder.processes.insert(root, Process { name: "x".into(), parent: Some(1), live: true, introduced: true, ended: false, started_ns, last_ns: 0, forks: VecDeque::new(), last_was_fork: false });
+        recorder
+    }
+
+    /// An event as `eslogger` writes it, cut to the fields the recorder uses: `who` did `kind`.
+    fn event(number: u64, kind: &str, body: &str, who: u32) -> Kernel {
+        let line = format!(
+            r#"{{"event":{{"{kind}":{body}}},"time":"2026-12-05T21:31:04.082785130Z","thread":{{"thread_id":77}},"process":{{"audit_token":{{"pid":{who}}},"ppid":1}},"global_seq_num":{number}}}"#
+        );
+        parse_event(&line).unwrap()
+    }
+
+    #[test]
+    fn once_every_known_process_has_ended_later_system_events_add_nothing() {
+        let mut recorder = recorder(10);
+        let open = r#"{"fflag":1,"file":{"path":"\/etc\/hosts"}}"#;
+        recorder.kernel(event(1, "fork", r#"{"child":{"audit_token":{"pid":11}}}"#, 10));
+        recorder.kernel(event(2, "open", open, 11));
+        recorder.kernel(event(3, "exit", r#"{"stat":0}"#, 11));
+        recorder.kernel(event(4, "exit", r#"{"stat":0}"#, 10));
+        assert!(recorder.live().is_empty());
+        let ops: Vec<(u32, String)> = recorder.pending.iter().map(|event| (event.pid, event.op.clone())).collect();
+        assert_eq!(ops, [(11, "start".to_string()), (11, "read".to_string()), (11, "exit".to_string()), (10, "exit".to_string())]);
+        // What a stream that runs behind still brings: the ended processes again, a start by one of them, a
+        // program never ours, a start under an ended parent.
+        recorder.kernel(event(5, "open", open, 11));
+        recorder.kernel(event(6, "fork", r#"{"child":{"audit_token":{"pid":13}}}"#, 10));
+        recorder.kernel(event(7, "exit", r#"{"stat":9}"#, 10));
+        recorder.kernel(event(8, "exec", r#"{"args":["y"],"target":{"executable":{"path":"\/bin\/y"}}}"#, 12));
+        recorder.kernel(event(9, "open", open, 500));
+        assert_eq!(recorder.pending.len(), ops.len(), "nothing more is written: {:?}", recorder.pending);
+        assert_eq!(recorder.processes.len(), 2, "and nothing more is followed");
+        assert!(recorder.live().is_empty());
+    }
+
+    /// A stop ends what the target started even when the system's events haven't told of it yet, confirms each end
+    /// itself, and leaves alone a process that only has the number of one that ended.
+    #[test]
+    fn a_stop_ends_what_the_events_have_not_told_of_yet_and_nothing_else() {
+        // The target has started two programs that sleep; the session knows only the target.
+        let mut target = Command::new("/bin/sh").args(["-c", "/bin/sleep 60 & /bin/sleep 61 & wait"]).stdin(Stdio::null()).spawn().unwrap();
+        let root = target.id();
+        let until = Instant::now() + Duration::from_secs(10);
+        while children(root).len() < 2 {
+            assert!(Instant::now() < until, "the target didn't start its programs");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let started = children(root);
+        // Another program, not ours, runs under a number the session knew for one of its own that has ended.
+        let mut stranger = Command::new("/bin/sleep").arg("62").spawn().unwrap();
+        let mut recorder = recorder(root);
+        let process = Process { name: "old".into(), parent: Some(root), live: true, introduced: true, ended: false, started_ns: 1, last_ns: 0, forks: VecDeque::new(), last_was_fork: false };
+        recorder.processes.insert(stranger.id(), process);
+
+        let began = Instant::now();
+        let status = recorder.end_all();
+        assert!(began.elapsed() < Duration::from_secs(2), "{:?}", began.elapsed());
+        assert_eq!(status.map(|status| libc::WTERMSIG(status)), Some(libc::SIGKILL), "the target's own status, taken");
+        for pid in &started {
+            // A child handed to the system once its parent died is taken by it at once; until then it is a zombie.
+            assert!(look(*pid).is_none_or(|seen| seen.zombie), "{pid} ended");
+            assert!(recorder.processes.contains_key(pid) && recorder.ended_by_stop.contains(pid), "{pid} known and ended by the stop");
+        }
+        assert!(stranger.try_wait().unwrap().is_none(), "the stranger runs on");
+        assert!(recorder.ended_by_stop.contains(&stranger.id()), "and is taken as ended");
+        let _ = stranger.kill();
+        let _ = stranger.wait();
+        // Its fork event comes later: the start is written then, once.
+        let child = started[0];
+        recorder.kernel(event(1, "fork", &format!(r#"{{"child":{{"audit_token":{{"pid":{child}}}}}}}"#), root));
+        recorder.kernel(event(2, "fork", &format!(r#"{{"child":{{"audit_token":{{"pid":{child}}}}}}}"#), root));
+        let starts = recorder.pending.iter().filter(|event| event.pid == child && event.op == "start").count();
+        assert_eq!(starts, 1);
+        // Its status was taken by the stop: this only tells the type so.
+        let _ = target.wait();
+    }
+
+    /// A number given again to a new child of the target, after the process that had it ended, is a new process: its
+    /// start is written, its events are kept, and a stop ends it.
+    #[test]
+    fn a_number_given_again_to_a_new_child_is_a_new_process() {
+        let mut target = Command::new("/bin/sh").args(["-c", "/bin/sleep 60 & wait"]).stdin(Stdio::null()).spawn().unwrap();
+        let root = target.id();
+        let until = Instant::now() + Duration::from_secs(10);
+        while children(root).is_empty() {
+            assert!(Instant::now() < until, "the target didn't start its program");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let child = children(root)[0];
+        let mut recorder = recorder(root);
+        // The number was an earlier child's, which has ended.
+        recorder.kernel(event(1, "fork", &format!(r#"{{"child":{{"audit_token":{{"pid":{child}}}}}}}"#), root));
+        recorder.kernel(event(2, "exit", r#"{"stat":0}"#, child));
+        // The new child under the same number: through the events, then by the stop's lookup.
+        recorder.kernel(event(3, "fork", &format!(r#"{{"child":{{"audit_token":{{"pid":{child}}}}}}}"#), root));
+        let starts = recorder.pending.iter().filter(|event| event.pid == child && event.op == "start").count();
+        assert_eq!(starts, 2, "its start is written: {:?}", recorder.pending);
+        assert!(recorder.live().contains(&child), "it is followed");
+        recorder.kernel(event(4, "open", r#"{"fflag":1,"file":{"path":"\/etc\/hosts"}}"#, child));
+        assert!(recorder.pending.iter().any(|event| event.pid == child && event.op == "read"), "its events are kept");
+        // A stop's lookup finds it too when the events haven't told of it: the old entry is ended.
+        recorder.kernel(event(5, "exit", r#"{"stat":0}"#, child));
+        recorder.ended_by_stop.insert(child);
+        let status = recorder.end_all();
+        std::thread::sleep(Duration::from_millis(200));
+        let gone = look(child).is_none_or(|seen| seen.zombie);
+        let _ = Command::new("/bin/kill").args(["-9", &child.to_string()]).status();
+        assert!(gone, "the stop ended it");
+        assert_eq!(status.map(|status| libc::WTERMSIG(status)), Some(libc::SIGKILL));
+        let _ = target.wait();
+    }
+
+    /// The Reviewer's case on #76: the event reader ended mid-session, and a number the session knew from the events
+    /// now belongs to another program. The stop must leave that one alone, still end the target, and leave nothing live.
+    #[test]
+    fn a_stop_after_the_event_reader_ended_kills_only_what_is_ours() {
+        let mut target = Command::new("/bin/sleep").arg("60").stdin(Stdio::null()).spawn().unwrap();
+        let root = target.id();
+        let mut stranger = Command::new("/bin/sleep").arg("62").spawn().unwrap();
+        let mut recorder = recorder(root);
+        let process = Process { name: "old".into(), parent: Some(root), live: true, introduced: true, ended: false, started_ns: 1, last_ns: 0, forks: VecDeque::new(), last_was_fork: false };
+        recorder.processes.insert(stranger.id(), process);
+
+        let status = recorder.end_without_events(None, || None);
+        // A signal lands as the process next runs.
+        std::thread::sleep(Duration::from_millis(200));
+        let ran_on = stranger.try_wait().unwrap().is_none();
+        let _ = stranger.kill();
+        let _ = stranger.wait();
+        assert!(ran_on, "the stranger runs on");
+        assert!(recorder.live().is_empty(), "every end is written: {:?}", recorder.live());
+        let status = status.or_else(|| target.try_wait().unwrap().map(std::os::unix::process::ExitStatusExt::into_raw));
+        assert_eq!(status.map(|status| libc::WTERMSIG(status)), Some(libc::SIGKILL), "the target was killed");
+    }
 
     #[test]
     fn a_report_line_is_read() {
@@ -1381,14 +1558,6 @@ mod tests {
         assert_eq!(parse_message("Sandbox: nc(7) allow network-outbound remote:*:9").unwrap().3, "remote:*:9");
         assert_eq!(parse_message("1 duplicate report for Sandbox: sh(9450) allow file-read-data /bin/sh"), None);
         assert_eq!(parse_message("Sandbox: WindowManager(1159) deny(1) syscall-unix 494"), None);
-    }
-
-    #[test]
-    fn times_are_read_in_any_zone() {
-        assert_eq!(parse_time("1970-01-01 00:00:00.000000+0000"), Some(0));
-        assert_eq!(parse_time("1970-01-01 01:00:01.5+0100"), Some(1_500_000_000));
-        assert_eq!(parse_time("2024-02-29 23:59:59.000001-0800"), Some(1_709_279_999_000_001_000));
-        assert_eq!(parse_time("not a time"), None);
     }
 
     #[test]
@@ -1416,43 +1585,6 @@ mod tests {
         let (gone, ended) = mpsc::channel::<u32>();
         drop(gone);
         assert!(await_marker(&ended, Duration::from_secs(1), Duration::from_millis(100), || Ok(1), |pid, markers| markers.contains(pid), |_| {}).is_err());
-    }
-
-    /// An event as `eslogger` writes it, cut to the fields the reader uses: `who` did `kind`, `parent` started it.
-    fn es_line(number: u64, kind: &str, body: &str, who: u32, parent: u32) -> String {
-        format!(
-            r#"{{"event":{{"{kind}":{body}}},"time":"2026-12-05T21:31:04.082785130Z","thread":{{"thread_id":77}},"seq_num":0,"process":{{"audit_token":{{"euid":0,"pid":{who},"ruid":0}},"ppid":{parent},"parent_audit_token":{{"pid":{parent}}},"executable":{{"path":"\/bin\/x"}}}},"global_seq_num":{number}}}"#
-        )
-    }
-
-    #[test]
-    fn lines_of_other_processes_keep_only_their_number_and_time() {
-        let mut wanted = HashSet::from([10]);
-        let open = es_line(7, "open", r#"{"fflag":1,"file":{"path":"\/etc\/hosts"}}"#, 500, 1);
-        let other = read_line(&open, &mut wanted).unwrap();
-        let full = parse_event(&open).unwrap();
-        assert_eq!((other.number, other.time_ns), (full.number, full.time_ns));
-        assert_eq!((other.pid, other.kind.as_str(), &other.body), (0, "", &Value::Null), "not read in full");
-        let ours = read_line(&es_line(8, "open", r#"{"fflag":1,"file":{"path":"\/etc\/hosts"}}"#, 10, 1), &mut wanted).unwrap();
-        assert_eq!((ours.pid, ours.kind.as_str(), ours.number, ours.tid), (10, "open", 8, 77));
-        assert_eq!(ours.body["file"]["path"], "/etc/hosts");
-        // A line the quick reading can't place is read in full.
-        assert_eq!(read_line(&open.replace(r#""global_seq_num":7"#, r#""global_seq_num":"x""#), &mut wanted).unwrap().pid, 500);
-    }
-
-    #[test]
-    fn what_a_wanted_process_starts_is_wanted_until_it_ends() {
-        let mut wanted = HashSet::from([10]);
-        // Process events are always read in full, whoever they are about.
-        assert_eq!(read_line(&es_line(1, "exec", r#"{"args":["x"],"target":{"executable":{"path":"\/bin\/x"}}}"#, 600, 1), &mut wanted).unwrap().pid, 600);
-        assert_eq!(wanted, HashSet::from([10]), "a start under another parent isn't ours");
-        read_line(&es_line(2, "fork", r#"{"child":{"audit_token":{"pid":11}}}"#, 10, 1), &mut wanted).unwrap();
-        // Started without a fork event of its own (posix_spawn): its parent is ours.
-        read_line(&es_line(3, "exec", r#"{"args":["y"],"target":{"executable":{"path":"\/bin\/y"}}}"#, 12, 10), &mut wanted).unwrap();
-        assert_eq!(wanted, HashSet::from([10, 11, 12]));
-        assert_eq!(read_line(&es_line(4, "open", r#"{"fflag":1,"file":{"path":"\/a"}}"#, 12, 10), &mut wanted).unwrap().kind, "open");
-        read_line(&es_line(5, "exit", r#"{"stat":0}"#, 11, 10), &mut wanted).unwrap();
-        assert_eq!(wanted, HashSet::from([10, 12]), "a process that ended isn't wanted: its number may come back");
     }
 
     #[test]
