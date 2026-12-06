@@ -343,3 +343,6 @@ marked *found in testing*.
   says the target has started, and any program whose start is told after the stop
   (`a_stop_ends_what_the_target_started_before_its_events_arrive`; it failed 2 of 2 before).
   - [x] Windows
+
+- [x] 2026-12-06 (Mac, *found in review* of #72): **check.sh's down-machine skip owed a check for a working tree and passed silently when nothing ran.** With `-w` a skipped machine was added to `owed-checks.md` under HEAD, which isn't what was tested; it now prints "skipped (down), working tree: nothing owed". A run where every machine asked for is down printed only the skipped lines and exited 0; it now also prints "nothing ran". `scripts/check-down-test.mjs` gains both cases (failed first).
+  - [x] Mac
