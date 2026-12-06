@@ -45,6 +45,18 @@ pub fn run(arguments: Vec<String>) -> ExitCode {
             Err(error) => fail(&error.to_string()),
         };
     }
+    #[cfg(target_os = "macos")]
+    if command == "observe-events" {
+        // The machine's one reader of the system's events, which sessions start when they need it.
+        let outcome = match arguments.next() {
+            Some(socket) => crate::observe::mac_events::serve(std::path::Path::new(&socket)),
+            None => Err(std::io::Error::other("observe-events needs the socket's path")),
+        };
+        return match outcome {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => fail(&error.to_string()),
+        };
+    }
     if command == "listen-run" {
         let outcome = match arguments.next() {
             Some(directory) => crate::listen::run(std::path::Path::new(&directory)),
