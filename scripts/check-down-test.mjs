@@ -29,7 +29,8 @@ const mcExec = `#!/bin/sh
 echo "mc-exec $1" >>"$LOG"
 [ "$1" = "$FAIL_HOST" ] && { echo "error: failed"; exit 1; }
 echo "test result: ok. 3 passed; 0 failed"
-echo "ok"
+echo "test stub ... ok"
+echo "ok 1 - stub"
 exit 0
 `;
 
@@ -48,7 +49,7 @@ function check(machines, { down = "", failHost = "" } = {}) {
         spawnSync("git", ["init", "-q", "-b", "main", repo]);
         git("add", "."); git("commit", "-qm", "base");
         const env = { ...process.env, HOME: home, PATH: `${path.join(repo, "scripts")}:${process.env.PATH}`, LOG: log, STUB_DOWN: down, FAIL_HOST: failHost };
-        for (const name of Object.keys(env)) if (/_(LINUX|WINDOWS)_HOST$/.test(name)) delete env[name];
+        for (const name of Object.keys(env)) if (/(^|_)(LINUX|WINDOWS)_HOST$/.test(name)) delete env[name];
         const run = spawnSync("sh", [path.join(repo, "scripts/check.sh"), ...machines], { encoding: "utf8", env, cwd: repo });
         let calls = [];
         try { calls = [...new Set(fs.readFileSync(log, "utf8").trim().split("\n"))].sort(); } catch {}
@@ -88,4 +89,20 @@ test("Both down: nothing runs, both owed, the run passes", () => {
     assert.match(r.out, /^linux: skipped \(down\), owed$/m);
     assert.match(r.out, /^windows: skipped \(down\), owed$/m);
     assert.deepEqual(r.calls, [`owe linux ${r.repo}`, `owe windows ${r.repo}`]);
+});
+
+test("Only Linux asked for and it is down: nothing runs, it is owed, and the run says nothing ran", () => {
+    const r = check(["linux"], { down: "linux" });
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /^linux: skipped \(down\), owed$/m);
+    assert.match(r.out, /nothing ran/);
+    assert.deepEqual(r.calls, [`owe linux ${r.repo}`]);
+});
+
+test("Windows down with -w: skipped, and nothing is owed for a working tree", () => {
+    const r = check(["-w", "linux", "windows"], { down: "windows" });
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /^linux: passed/m);
+    assert.match(r.out, /^windows: skipped \(down\), working tree: nothing owed$/m);
+    assert.deepEqual(r.calls, ["mc-exec linux"]);
 });

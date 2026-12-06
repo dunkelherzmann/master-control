@@ -136,5 +136,11 @@ for machine in $MACHINES; do
         grep -E 'panicked|FAILED|^error|failed' "$LOGS/$machine.log" | head -12
     fi
 done
-for m in $DOWN; do python3 "$SLOT" owe "$m" "$ROOT" || failed=1; done
+# A working tree (-w) isn't a commit, so its skipped machines aren't owed; a run where every machine asked for is down
+# says so, as its exit status alone would read as a pass.
+for m in $DOWN; do
+    if [ "${WORKTREE:-0}" = 1 ]; then echo "$m: skipped (down), working tree: nothing owed"
+    else python3 "$SLOT" owe "$m" "$ROOT" || failed=1; fi
+done
+[ -n "$MACHINES" ] || echo "check.sh: every machine asked for is down: nothing ran"
 exit $failed
