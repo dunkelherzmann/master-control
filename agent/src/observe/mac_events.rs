@@ -260,6 +260,8 @@ pub fn serve(socket: &Path) -> io::Result<()> {
     let _ = fs::remove_file(socket);
     drop(listener);
     clients.lock().unwrap().clear();
+    // A session that comes from here on starts a reader of its own at once, rather than wait out this one's end.
+    drop(lock);
     if !end(&mut eslogger) {
         eprintln!("observe-events: eslogger (process group {}) didn't end", eslogger.id());
     }

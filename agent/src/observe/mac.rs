@@ -400,9 +400,11 @@ impl Recorder {
             }
             for &pid in &found {
                 for child in children(pid) {
-                    if self.processes.contains_key(&child) || self.ignored.contains(&child) {
+                    // An ended entry is another process's whose number was given again.
+                    if self.processes.get(&child).is_some_and(|known| !known.ended) || self.ignored.contains(&child) {
                         continue;
                     }
+                    self.ended_by_stop.remove(&child);
                     let seen = look(child);
                     let now = now_ns();
                     let process = Process {
@@ -676,12 +678,14 @@ impl Recorder {
         match event.kind.as_str() {
             "fork" => {
                 let Some(child) = body["child"]["audit_token"]["pid"].as_u64().map(|child| child as u32) else { return };
-                // Found already by a stop, which ended it before this event came: its start is written now.
-                if let Some(known) = self.processes.get_mut(&child) {
+                // Found already by a stop, which ended it before this event came: its start is written now. An entry
+                // that has ended is another process's, whose number was given again: this is a new one.
+                if let Some(known) = self.processes.get_mut(&child).filter(|known| !known.ended) {
                     known.started_ns = time;
                     self.introduce(child, time);
                     return;
                 }
+                self.ended_by_stop.remove(&child);
                 let name = self.processes[&pid].name.clone();
                 let process = Process { name, parent: Some(pid), live: true, introduced: true, ended: false, started_ns: time, last_ns: time, forks: VecDeque::new(), last_was_fork: false };
                 self.processes.insert(child, process);
@@ -1482,6 +1486,41 @@ mod tests {
         let starts = recorder.pending.iter().filter(|event| event.pid == child && event.op == "start").count();
         assert_eq!(starts, 1);
         // Its status was taken by the stop: this only tells the type so.
+        let _ = target.wait();
+    }
+
+    /// A number given again to a new child of the target, after the process that had it ended, is a new process: its
+    /// start is written, its events are kept, and a stop ends it.
+    #[test]
+    fn a_number_given_again_to_a_new_child_is_a_new_process() {
+        let mut target = Command::new("/bin/sh").args(["-c", "/bin/sleep 60 & wait"]).stdin(Stdio::null()).spawn().unwrap();
+        let root = target.id();
+        let until = Instant::now() + Duration::from_secs(10);
+        while children(root).is_empty() {
+            assert!(Instant::now() < until, "the target didn't start its program");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let child = children(root)[0];
+        let mut recorder = recorder(root);
+        // The number was an earlier child's, which has ended.
+        recorder.kernel(event(1, "fork", &format!(r#"{{"child":{{"audit_token":{{"pid":{child}}}}}}}"#), root));
+        recorder.kernel(event(2, "exit", r#"{"stat":0}"#, child));
+        // The new child under the same number: through the events, then by the stop's lookup.
+        recorder.kernel(event(3, "fork", &format!(r#"{{"child":{{"audit_token":{{"pid":{child}}}}}}}"#), root));
+        let starts = recorder.pending.iter().filter(|event| event.pid == child && event.op == "start").count();
+        assert_eq!(starts, 2, "its start is written: {:?}", recorder.pending);
+        assert!(recorder.live().contains(&child), "it is followed");
+        recorder.kernel(event(4, "open", r#"{"fflag":1,"file":{"path":"\/etc\/hosts"}}"#, child));
+        assert!(recorder.pending.iter().any(|event| event.pid == child && event.op == "read"), "its events are kept");
+        // A stop's lookup finds it too when the events haven't told of it: the old entry is ended.
+        recorder.kernel(event(5, "exit", r#"{"stat":0}"#, child));
+        recorder.ended_by_stop.insert(child);
+        let status = recorder.end_all();
+        std::thread::sleep(Duration::from_millis(200));
+        let gone = look(child).is_none_or(|seen| seen.zombie);
+        let _ = Command::new("/bin/kill").args(["-9", &child.to_string()]).status();
+        assert!(gone, "the stop ended it");
+        assert_eq!(status.map(|status| libc::WTERMSIG(status)), Some(libc::SIGKILL));
         let _ = target.wait();
     }
 
