@@ -331,7 +331,7 @@ marked *found in testing*.
   behind every second, past `observe_stop`'s 15 s. Not seen in normal runs. One `eslogger` shared by every session on
   the machine would cut the load to a twelfth.
   - [ ] Mac
-- [x] 2026-12-06 (Windows, *found in testing*, the Commander's task 36 after installing 0.2.187; fixed in #PR): **A Windows
+- [x] 2026-12-06 (Windows, *found in testing*, the Commander's task 36 after installing 0.2.187; fixed in #70): **A Windows
   observation stopped while its target runs answers "lost" now and then.** One of five observes (`cmd /c echo hi`,
   stopped 3 s in on a busy Windows) and one of three of `ping -n 20` stopped 2 s in came back `lost`: "the tracer
   ended without finishing the session". **Cause (seen with timing lines in the tracer):** a stop ended only the
