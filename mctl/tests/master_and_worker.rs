@@ -42,6 +42,14 @@ impl Worker {
         Worker::start(folder("worker"), Vec::new())
     }
 
+    /// The same worker started again on the same folder and port, as after an update replaced it.
+    fn restart(&mut self) {
+        self.stop();
+        let port: u16 = self.address.rsplit(':').next().unwrap().parse().unwrap();
+        let worker = WorkerConfig { address: std::net::Ipv4Addr::LOCALHOST.into(), port, name: Some("test-worker".into()), announce_to: Vec::new() };
+        self.running = Some(mc_agent::start(Config { home: self.home.clone(), port: 0, worker: Some(worker) }).expect("the worker starts again"));
+    }
+
     /// Gives this worker the code of an open pairing window, as someone at the worker would.
     fn pair(&self, window: &Window, code: &str) -> std::io::Result<String> {
         pair_with_master(&self.home, &format!("127.0.0.1:{}", window.port), code)
@@ -658,4 +666,126 @@ fn the_masters_start_and_cleanup_install_and_remove_everything() {
     for path in [asked, claude, next_home, agents_home] {
         let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir_all(&path));
     }
+}
+
+/// A command that prints `started` and then stays for about a minute.
+fn long_command() -> &'static str {
+    if cfg!(windows) {
+        "echo started& ping -n 60 127.0.0.1 >nul"
+    } else {
+        "echo started; sleep 60"
+    }
+}
+
+#[test]
+fn a_new_conversation_leaves_the_others_going() {
+    // Every `mctl call` is a process of its own that starts its own conversation with the worker: one starting must
+    // not end the others (2026-12-06: a push between its hello and its message was refused as stale, twice).
+    let worker = Worker::new();
+    let (master, home) = master();
+    paired(&master, &worker);
+    let saved: Value = serde_json::from_slice(&std::fs::read(home.join("workers.json")).unwrap()).unwrap();
+    let key: [u8; 32] = link::from_hex(saved["workers"][0]["key"].as_str().unwrap()).unwrap().try_into().unwrap();
+    let say = |message: Value| -> Value {
+        let sealed = link::seal(&key, b"mc1 request", message.to_string().as_bytes());
+        let (_, answer) = raw_post(&worker.address, "/sealed", &sealed);
+        let context = [b"mc1 answer ".as_slice(), &sealed[..link::NONCE]].concat();
+        serde_json::from_slice(&link::open(&key, &context, &answer).expect("sealed by the worker")).unwrap()
+    };
+    let first = say(json!({"hello": true}))["ok"]["session"].clone();
+    let second = say(json!({"hello": true}))["ok"]["session"].clone();
+    assert_ne!(first, second);
+    for (session, number) in [(&first, 1), (&second, 1), (&first, 2)] {
+        let answer = say(json!({"session": session, "number": number, "tool": "status"}));
+        assert_eq!(answer["ok"]["name"], "master-control", "{answer}");
+    }
+    // Each conversation still refuses a number it has seen.
+    assert_eq!(say(json!({"session": first, "number": 2, "tool": "status"}))["error"]["code"], "stale_session");
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn a_call_ends_with_a_clear_error_when_its_worker_restarts_under_it() {
+    // An update replaces the worker while a command runs (2026-12-06: two Windows `exec` calls then waited out their
+    // whole hour). The call must end soon after with a reason, and other conversations' calls must not end it.
+    let mut worker = Worker::new();
+    let (mut master, home) = master();
+    master.watch_every(Duration::from_millis(500));
+    let machine = paired(&master, &worker);
+    let master = std::sync::Arc::new(master);
+    let (sent, answered) = std::sync::mpsc::channel();
+    let (calling, called) = (master.clone(), machine.clone());
+    std::thread::spawn(move || {
+        let _ = sent.send(calling.call(&called, "exec", &json!({"command": long_command(), "timeout_s": 120})));
+    });
+    // Others' calls meanwhile, each in a conversation of its own as separate `mctl` processes have, end nothing.
+    for _ in 0..4 {
+        std::thread::sleep(Duration::from_millis(400));
+        let other = Master::open(home.clone()).unwrap();
+        assert_eq!(other.call(&machine, "status", &Value::Null).unwrap()["name"], "master-control");
+    }
+    assert!(answered.try_recv().is_err(), "the long call is still going");
+    worker.restart();
+    let outcome = answered.recv_timeout(Duration::from_secs(15)).expect("the call ended soon after the worker restarted");
+    let failure = outcome.expect_err("a restarted worker never answers the call");
+    assert_eq!(failure.code, "worker_restarted", "{failure}");
+    assert!(failure.message.contains("test-worker"), "{failure}");
+    // The next call works with the new worker.
+    assert_eq!(master.call(&machine, "status", &Value::Null).unwrap()["name"], "master-control");
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn a_call_ends_when_its_worker_restarts_even_if_the_same_master_calls_again() {
+    // One `mctl mcp` runs many calls side by side. After a restart, its next call starts a new conversation at once;
+    // the long call must still find out that its own conversation is gone (review of the first fix: it stopped
+    // checking and waited out its hour).
+    let mut worker = Worker::new();
+    let (mut master, home) = master();
+    master.watch_every(Duration::from_millis(500));
+    let machine = paired(&master, &worker);
+    let master = std::sync::Arc::new(master);
+    let (sent, answered) = std::sync::mpsc::channel();
+    let (calling, called) = (master.clone(), machine.clone());
+    std::thread::spawn(move || {
+        let _ = sent.send(calling.call(&called, "exec", &json!({"command": long_command(), "timeout_s": 120})));
+    });
+    // Calls of the same master beside it, a few at once, end nothing.
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(300));
+        let side: Vec<_> = (0..3)
+            .map(|_| {
+                let (calling, called) = (master.clone(), machine.clone());
+                std::thread::spawn(move || calling.call(&called, "status", &Value::Null))
+            })
+            .collect();
+        for call in side {
+            assert_eq!(call.join().unwrap().unwrap()["name"], "master-control");
+        }
+    }
+    assert!(answered.try_recv().is_err(), "the long call is still going");
+    worker.restart();
+    assert_eq!(master.call(&machine, "status", &Value::Null).unwrap()["name"], "master-control");
+    let outcome = answered.recv_timeout(Duration::from_secs(15)).expect("the call ended soon after the worker restarted");
+    let failure = outcome.expect_err("a restarted worker never answers the call");
+    assert_eq!(failure.code, "worker_restarted", "{failure}");
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn a_worker_that_takes_the_connection_and_never_answers_is_given_up_on_within_a_minute() {
+    // Review of the first fix: every call says hello first, and a hello was waited for an hour.
+    let worker = Worker::new();
+    let (master, home) = master();
+    let mut machine = paired(&master, &worker);
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    machine.address = silent.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        let held: Vec<_> = silent.incoming().flatten().collect();
+        drop(held);
+    });
+    let started = std::time::Instant::now();
+    let failure = master.call(&machine, "status", &Value::Null).expect_err("a silent worker gives no answer");
+    assert!(started.elapsed() < Duration::from_secs(60), "waited {:?}: {failure}", started.elapsed());
+    let _ = std::fs::remove_dir_all(home);
 }

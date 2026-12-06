@@ -106,6 +106,234 @@ pub fn own_group(command: &mut Command) {
     }
 }
 
+/// A job's process once started: its id, its input when it reads one, and the wait for its end.
+pub struct Started {
+    pub pid: u32,
+    pub stdin: Option<Box<dyn std::io::Write + Send>>,
+    pub wait: Box<dyn FnOnce() -> std::io::Result<std::process::ExitStatus> + Send>,
+}
+
+/// Starts a job's command in a group of its own ([`own_group`]), its output going to the two files. `shell_line` is
+/// the line when `command` is [`shell`]'s.
+///
+/// On Windows the process inherits its three standard handles and nothing else. Rust's `Command` lets a child inherit
+/// every inheritable handle of the agent, and the connections the agent accepts are among them: the request that
+/// started a job then stayed open as long as the job ran, even after the agent was killed (2026-12-06, an update that
+/// replaced the worker under two `exec` calls).
+pub fn start(command: Command, shell_line: Option<&str>, stdin: bool, stdout: std::fs::File, stderr: std::fs::File) -> std::io::Result<Started> {
+    #[cfg(windows)]
+    {
+        windows_start::start(&command, shell_line, stdin, stdout, stderr)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = shell_line;
+        use std::process::Stdio;
+        let mut command = command;
+        command.stdin(if stdin { Stdio::piped() } else { Stdio::null() }).stdout(stdout).stderr(stderr);
+        own_group(&mut command);
+        let mut child = command.spawn()?;
+        let input = child.stdin.take().map(|pipe| Box::new(pipe) as Box<dyn std::io::Write + Send>);
+        Ok(Started { pid: child.id(), stdin: input, wait: Box::new(move || child.wait()) })
+    }
+}
+
+#[cfg(windows)]
+mod windows_start {
+    use std::ffi::OsStr;
+    use std::fs::File;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::os::windows::process::ExitStatusExt;
+    use std::process::{Command, ExitStatus};
+    use std::{io, mem, ptr};
+
+    use windows_sys::Win32::Foundation::{CloseHandle, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, WAIT_FAILED};
+    use windows_sys::Win32::System::Threading::{
+        CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess, InitializeProcThreadAttributeList, UpdateProcThreadAttribute, WaitForSingleObject,
+        CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, INFINITE, LPPROC_THREAD_ATTRIBUTE_LIST,
+        PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    };
+
+    use super::Started;
+
+    fn wide(text: &OsStr) -> Vec<u16> {
+        text.encode_wide().chain(Some(0)).collect()
+    }
+
+    /// One word of a command line, quoted the way programs built with the Microsoft C runtime split it again.
+    pub(super) fn quote(word: &str, line: &mut String) {
+        if !word.is_empty() && !word.contains([' ', '\t', '\n', '"']) {
+            line.push_str(word);
+            return;
+        }
+        line.push('"');
+        let mut backslashes = 0;
+        for c in word.chars() {
+            match c {
+                '\\' => backslashes += 1,
+                '"' => {
+                    line.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                    backslashes = 0;
+                }
+                _ => {
+                    line.extend(std::iter::repeat_n('\\', backslashes));
+                    backslashes = 0;
+                }
+            }
+            if c != '\\' {
+                line.push(c);
+            }
+        }
+        line.extend(std::iter::repeat_n('\\', backslashes * 2));
+        line.push('"');
+    }
+
+    /// The environment block: the agent's own with the command's changes, sorted as Windows expects.
+    fn environment(command: &Command) -> Option<Vec<u16>> {
+        command.get_envs().next()?;
+        let mut vars: Vec<(String, String)> = std::env::vars_os().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())).collect();
+        for (name, value) in command.get_envs() {
+            let name = name.to_string_lossy();
+            vars.retain(|(known, _)| !known.eq_ignore_ascii_case(&name));
+            if let Some(value) = value {
+                vars.push((name.into_owned(), value.to_string_lossy().into_owned()));
+            }
+        }
+        vars.sort_by_key(|(name, _)| name.to_uppercase());
+        let mut block: Vec<u16> = Vec::new();
+        for (name, value) in vars {
+            block.extend(format!("{name}={value}").encode_utf16());
+            block.push(0);
+        }
+        block.push(0);
+        Some(block)
+    }
+
+    fn inheritable(handle: HANDLE) -> io::Result<()> {
+        // SAFETY: the handle is one of ours, open for the length of the call.
+        if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    pub(super) fn start(command: &Command, shell_line: Option<&str>, piped: bool, stdout: File, stderr: File) -> io::Result<Started> {
+        let mut line = String::new();
+        match shell_line {
+            // /S with the whole line in one pair of quotes: cmd strips that pair and leaves the rest as written.
+            Some(shell_line) => line.push_str(&format!("cmd /D /S /C \"{shell_line}\"")),
+            None => {
+                quote(&command.get_program().to_string_lossy(), &mut line);
+                for word in command.get_args() {
+                    line.push(' ');
+                    quote(&word.to_string_lossy(), &mut line);
+                }
+            }
+        }
+        let mut line: Vec<u16> = line.encode_utf16().chain(Some(0)).collect();
+        let folder = command.get_current_dir().map(|folder| wide(folder.as_os_str()));
+        let environment = environment(command);
+
+        let (input, writer): (File, Option<Box<dyn io::Write + Send>>) = if piped {
+            let (reader, writer) = io::pipe()?;
+            (File::from(OwnedHandle::from(reader)), Some(Box::new(writer)))
+        } else {
+            (File::open("NUL")?, None)
+        };
+        let handles: [HANDLE; 3] = [input.as_raw_handle(), stdout.as_raw_handle(), stderr.as_raw_handle()];
+        for handle in handles {
+            inheritable(handle)?;
+        }
+
+        let mut size = 0usize;
+        // SAFETY: a null list asks only for the size it needs; that call fails by design.
+        unsafe { InitializeProcThreadAttributeList(ptr::null_mut(), 1, 0, &mut size) };
+        let mut storage = vec![0usize; size.div_ceil(mem::size_of::<usize>())];
+        let list = storage.as_mut_ptr() as LPPROC_THREAD_ATTRIBUTE_LIST;
+        // SAFETY: storage holds `size` bytes, aligned for the list, and outlives every use of it below.
+        if unsafe { InitializeProcThreadAttributeList(list, 1, 0, &mut size) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let outcome = (|| {
+            // SAFETY: `handles` outlives the list's use in CreateProcessW.
+            if unsafe { UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize, handles.as_ptr().cast(), mem::size_of_val(&handles), ptr::null_mut(), ptr::null()) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: zero is a valid value for every field of STARTUPINFOEXW.
+            let mut info: STARTUPINFOEXW = unsafe { mem::zeroed() };
+            info.StartupInfo.cb = mem::size_of::<STARTUPINFOEXW>() as u32;
+            info.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            info.StartupInfo.hStdInput = handles[0];
+            info.StartupInfo.hStdOutput = handles[1];
+            info.StartupInfo.hStdError = handles[2];
+            info.lpAttributeList = list;
+            // SAFETY: zero is a valid value for every field of PROCESS_INFORMATION.
+            let mut process: PROCESS_INFORMATION = unsafe { mem::zeroed() };
+            let flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
+            // SAFETY: every pointer is to a live, null-terminated buffer of ours, or null where the call allows it.
+            let created = unsafe {
+                CreateProcessW(
+                    ptr::null(),
+                    line.as_mut_ptr(),
+                    ptr::null(),
+                    ptr::null(),
+                    1,
+                    flags,
+                    environment.as_ref().map_or(ptr::null(), |block| block.as_ptr().cast()),
+                    folder.as_ref().map_or(ptr::null(), |folder| folder.as_ptr()),
+                    &info.StartupInfo,
+                    &mut process,
+                )
+            };
+            if created == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(process)
+        })();
+        // SAFETY: the list was initialized above and is no longer used.
+        unsafe { DeleteProcThreadAttributeList(list) };
+        let process = outcome?;
+        // SAFETY: CreateProcessW gave us both handles; the thread's isn't needed, the process's is kept until the end.
+        unsafe { CloseHandle(process.hThread) };
+        let handle = unsafe { OwnedHandle::from_raw_handle(process.hProcess) };
+        drop((input, stdout, stderr));
+        let wait = move || {
+            // SAFETY: the handle is open until `handle` drops at the end of this closure.
+            unsafe {
+                if WaitForSingleObject(handle.as_raw_handle(), INFINITE) == WAIT_FAILED {
+                    return Err(io::Error::last_os_error());
+                }
+                let mut code = 0u32;
+                if GetExitCodeProcess(handle.as_raw_handle(), &mut code) == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(ExitStatus::from_raw(code))
+            }
+        };
+        Ok(Started { pid: process.dwProcessId, stdin: writer, wait: Box::new(wait) })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        fn quoted(word: &str) -> String {
+            let mut line = String::new();
+            super::quote(word, &mut line);
+            line
+        }
+
+        #[test]
+        fn words_are_quoted_as_the_c_runtime_reads_them() {
+            assert_eq!(quoted("plain"), "plain");
+            assert_eq!(quoted(""), "\"\"");
+            assert_eq!(quoted("two words"), "\"two words\"");
+            assert_eq!(quoted("say \"hi\""), "\"say \\\"hi\\\"\"");
+            assert_eq!(quoted("C:\\a b\\"), "\"C:\\a b\\\\\"");
+            assert_eq!(quoted("C:\\no\\space"), "C:\\no\\space");
+        }
+    }
+}
+
 /// Stops a process started with [`own_group`] and everything it started.
 pub fn kill_tree(pid: u32) {
     #[cfg(unix)]

@@ -1,7 +1,6 @@
 //! The master's side (SPECIFICATION.md §2): the workers it knows, how it finds and pairs with them, and how it calls their
 //! tools. Everything said to a worker is sealed with the key the pairing gave the two of them.
 
-use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read};
 use std::net::{SocketAddr, UdpSocket};
@@ -23,6 +22,12 @@ pub const WORKER_PORT: u16 = 47901;
 pub const ANNOUNCE_PORT: u16 = 47902;
 /// The port the master listens on while it shows its pairing code.
 pub const PAIR_PORT: u16 = 47903;
+/// How often a call still waiting for its answer checks that its worker hasn't restarted under it.
+pub const WATCH_EVERY: Duration = Duration::from_secs(20);
+/// The longest a call waits for its answer: the longest a command may run (an hour), and a little more.
+const CALL_TIMEOUT: Duration = Duration::from_secs(3700);
+/// The longest a check on a waiting call's worker waits.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
 pub struct Failure {
@@ -62,21 +67,17 @@ pub struct Announced {
     pub version: String,
 }
 
-struct Session {
-    id: String,
-    number: u64,
-}
-
 pub struct Master {
     home: PathBuf,
     name: String,
-    sessions: Mutex<HashMap<String, Session>>,
     /// The conversation this master serves (one `mctl mcp`), named to every machine it calls so each gives it a
     /// working folder of its own; and the machines it has called, which are told when it ends.
     work_session: Option<String>,
     worked_on: Mutex<std::collections::BTreeSet<String>>,
     /// The master's own machine: the same tools, run here.
     own: std::sync::Arc<mc_agent::Agent>,
+    /// How often a call still waiting for its answer checks that the worker running it is the same one.
+    watch_every: Duration,
 }
 
 /// What the master's own machine is called in `machine`, unless MC_MASTER_NAME gives it another name.
@@ -102,8 +103,8 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     io::Write::write_all(&mut options.open(path)?, bytes)
 }
 
-fn post(address: &str, path: &str, body: &[u8]) -> Result<(u16, Vec<u8>), Failure> {
-    let response = match ureq::post(&format!("http://{address}{path}")).timeout(Duration::from_secs(3700)).send_bytes(body) {
+fn post(address: &str, path: &str, body: &[u8], timeout: Duration) -> Result<(u16, Vec<u8>), Failure> {
+    let response = match ureq::post(&format!("http://{address}{path}")).timeout(timeout).send_bytes(body) {
         Ok(response) => response,
         Err(ureq::Error::Status(_, response)) => response,
         Err(error) => return Err(Failure::new("unreachable", format!("the worker at {address} didn't answer: {error}"))),
@@ -112,6 +113,24 @@ fn post(address: &str, path: &str, body: &[u8]) -> Result<(u16, Vec<u8>), Failur
     let mut bytes = Vec::new();
     response.into_reader().read_to_end(&mut bytes).map_err(|error| Failure::new("unreachable", format!("the worker's answer was cut short: {error}")))?;
     Ok((status, bytes))
+}
+
+/// Sends one sealed message to a worker and opens its sealed answer.
+fn exchange(machine: &Machine, message: &Value, timeout: Duration) -> Result<Value, Failure> {
+    let sealed = link::seal(&machine.key, b"mc1 request", message.to_string().as_bytes());
+    let (status, bytes) = post(&machine.address, "/sealed", &sealed, timeout)?;
+    if status != 200 {
+        let answer: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        let error = &answer["error"];
+        return Err(Failure::new(error["code"].as_str().unwrap_or("failed"), error["message"].as_str().unwrap_or("the worker refused the message")));
+    }
+    let context = [b"mc1 answer ".as_slice(), &sealed[..link::NONCE]].concat();
+    let plain = link::open(&machine.key, &context, &bytes).ok_or_else(|| Failure::new("failed", "the answer wasn't sealed by this worker for this request"))?;
+    let answer: Value = serde_json::from_slice(&plain).map_err(|error| Failure::new("failed", format!("the worker's answer isn't JSON: {error}")))?;
+    match answer.get("ok") {
+        Some(result) => Ok(result.clone()),
+        None => Err(Failure::new(answer["error"]["code"].as_str().unwrap_or("failed"), answer["error"]["message"].as_str().unwrap_or("the worker reported an error"))),
+    }
 }
 
 fn load_machines(home: &Path) -> Vec<Machine> {
@@ -166,7 +185,12 @@ impl Master {
         }
         let name = std::env::var("MC_MASTER_NAME").ok().filter(|name| !name.is_empty()).unwrap_or_else(|| OWN_NAME.to_string());
         let own = mc_agent::Agent::new(home.join("own"))?;
-        Ok(Master { home, name, sessions: Mutex::new(HashMap::new()), work_session: None, worked_on: Mutex::new(Default::default()), own })
+        Ok(Master { home, name, work_session: None, worked_on: Mutex::new(Default::default()), own, watch_every: WATCH_EVERY })
+    }
+
+    /// How often a call still waiting checks on its worker (default WATCH_EVERY): tests make it short.
+    pub fn watch_every(&mut self, every: Duration) {
+        self.watch_every = every;
     }
 
     /// The workers this master is paired with, by name.
@@ -197,27 +221,43 @@ impl Master {
         self.save(&machines).map_err(|error| Failure::new("failed", error.to_string()))
     }
 
-    /// Sends one sealed message and opens the sealed answer.
-    fn exchange(&self, machine: &Machine, message: &Value) -> Result<Value, Failure> {
-        let sealed = link::seal(&machine.key, b"mc1 request", message.to_string().as_bytes());
-        let (status, bytes) = post(&machine.address, "/sealed", &sealed)?;
-        if status != 200 {
-            let answer: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-            let error = &answer["error"];
-            return Err(Failure::new(error["code"].as_str().unwrap_or("failed"), error["message"].as_str().unwrap_or("the worker refused the message")));
-        }
-        let context = [b"mc1 answer ".as_slice(), &sealed[..link::NONCE]].concat();
-        let plain = link::open(&machine.key, &context, &bytes).ok_or_else(|| Failure::new("failed", "the answer wasn't sealed by this worker for this request"))?;
-        let answer: Value = serde_json::from_slice(&plain).map_err(|error| Failure::new("failed", format!("the worker's answer isn't JSON: {error}")))?;
-        match answer.get("ok") {
-            Some(result) => Ok(result.clone()),
-            None => Err(Failure::new(answer["error"]["code"].as_str().unwrap_or("failed"), answer["error"]["message"].as_str().unwrap_or("the worker reported an error"))),
+    /// Sends a call's message (number 1 of its conversation) and waits for its answer, checking every `watch_every`
+    /// that the worker still knows the conversation. A worker that restarted under the call (an update replaced it)
+    /// never answers it, and its socket may stay open: on Windows two `exec` calls waited out their whole hour so
+    /// (2026-12-06). Such a call ends with `worker_restarted` instead. What the call started there may still be running.
+    fn exchange_watched(&self, machine: &Machine, message: &Value, session: &str) -> Result<Value, Failure> {
+        let (sent, answered) = std::sync::mpsc::channel();
+        let (sending, what) = (machine.clone(), message.clone());
+        // Not a scoped thread: a call given up on must not wait for it. It ends with its connection.
+        std::thread::spawn(move || {
+            let _ = sent.send(exchange(&sending, &what, CALL_TIMEOUT));
+        });
+        let mut number = 1;
+        loop {
+            match answered.recv_timeout(self.watch_every) {
+                Ok(outcome) => return outcome,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err(Failure::new("failed", "the call ended without an answer")),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            // The conversation is this call's alone and its numbers go up one at a time, so `stale_session` can only
+            // mean the worker no longer knows it. A slow, busy or unreachable worker is waited for. `list_tools` is
+            // answered by the link itself, with no work for the agent.
+            number += 1;
+            if let Err(failure) = exchange(machine, &json!({ "session": session, "number": number, "tool": "list_tools" }), PROBE_TIMEOUT) {
+                if failure.code == "stale_session" {
+                    return Err(Failure::new(
+                        "worker_restarted",
+                        format!("{} restarted while this call ran (an update replaces the worker), so its answer will never come; what it started there may still be running", machine.name),
+                    ));
+                }
+            }
         }
     }
 
-    /// Starts a conversation with a worker; returns what the worker says of itself.
-    fn hello(&self, machine: &Machine) -> Result<Value, Failure> {
-        let greeting = self.exchange(machine, &json!({ "hello": true }))?;
+    /// Starts a conversation with a worker; returns its id.
+    fn hello(&self, machine: &Machine) -> Result<String, Failure> {
+        // Answered at once by a working worker; one that takes the connection and stays silent isn't waited for an hour.
+        let greeting = exchange(machine, &json!({ "hello": true }), PROBE_TIMEOUT)?;
         let session = greeting["session"].as_str().ok_or_else(|| Failure::new("failed", "the worker gave no session"))?.to_string();
         // The worker says who it is each time: its id changes when its system is updated or it is renamed, and the
         // master's record follows.
@@ -228,32 +268,22 @@ impl Master {
                 let _ = self.save(&machines);
             }
         }
-        self.sessions.lock().unwrap().insert(machine.address.clone(), Session { id: session, number: 0 });
-        Ok(greeting)
+        Ok(session)
     }
 
-    /// Runs one of a worker's tools.
+    /// Runs one of a worker's tools, in a conversation of its own: calls running side by side never see each other's
+    /// numbers, so a refused number always means the worker lost the conversation.
     pub fn call(&self, machine: &Machine, tool: &str, args: &Value) -> Result<Value, Failure> {
         for attempt in 0..2 {
-            if !self.sessions.lock().unwrap().contains_key(&machine.address) {
-                self.hello(machine)?;
-            }
-            let (session, number) = {
-                let mut sessions = self.sessions.lock().unwrap();
-                let session = sessions.get_mut(&machine.address).expect("just made");
-                session.number += 1;
-                (session.id.clone(), session.number)
-            };
-            let mut message = json!({ "session": session, "number": number, "tool": tool, "args": args });
+            let session = self.hello(machine)?;
+            let mut message = json!({ "session": session, "number": 1, "tool": tool, "args": args });
             if let Some(work) = &self.work_session {
                 message["work_session"] = json!(work);
                 self.worked_on.lock().unwrap().insert(machine.name.clone());
             }
-            match self.exchange(machine, &message) {
-                // The worker restarted since the conversation began: begin another, once.
-                Err(failure) if failure.code == "stale_session" && attempt == 0 => {
-                    self.sessions.lock().unwrap().remove(&machine.address);
-                }
+            match self.exchange_watched(machine, &message, &session) {
+                // The worker restarted between the hello and the message: begin another, once.
+                Err(failure) if failure.code == "stale_session" && attempt == 0 => {}
                 other => return other,
             }
         }
