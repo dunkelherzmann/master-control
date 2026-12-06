@@ -221,11 +221,6 @@ impl Master {
         self.save(&machines).map_err(|error| Failure::new("failed", error.to_string()))
     }
 
-    /// Sends one sealed message and opens the sealed answer.
-    fn exchange(&self, machine: &Machine, message: &Value) -> Result<Value, Failure> {
-        exchange(machine, message, CALL_TIMEOUT)
-    }
-
     /// Sends a call's message (number 1 of its conversation) and waits for its answer, checking every `watch_every`
     /// that the worker still knows the conversation. A worker that restarted under the call (an update replaced it)
     /// never answers it, and its socket may stay open: on Windows two `exec` calls waited out their whole hour so
@@ -245,9 +240,10 @@ impl Master {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
             // The conversation is this call's alone and its numbers go up one at a time, so `stale_session` can only
-            // mean the worker no longer knows it. A slow, busy or unreachable worker is waited for.
+            // mean the worker no longer knows it. A slow, busy or unreachable worker is waited for. `list_tools` is
+            // answered by the link itself, with no work for the agent.
             number += 1;
-            if let Err(failure) = exchange(machine, &json!({ "session": session, "number": number, "tool": "status" }), PROBE_TIMEOUT) {
+            if let Err(failure) = exchange(machine, &json!({ "session": session, "number": number, "tool": "list_tools" }), PROBE_TIMEOUT) {
                 if failure.code == "stale_session" {
                     return Err(Failure::new(
                         "worker_restarted",
@@ -260,7 +256,8 @@ impl Master {
 
     /// Starts a conversation with a worker; returns its id.
     fn hello(&self, machine: &Machine) -> Result<String, Failure> {
-        let greeting = self.exchange(machine, &json!({ "hello": true }))?;
+        // Answered at once by a working worker; one that takes the connection and stays silent isn't waited for an hour.
+        let greeting = exchange(machine, &json!({ "hello": true }), PROBE_TIMEOUT)?;
         let session = greeting["session"].as_str().ok_or_else(|| Failure::new("failed", "the worker gave no session"))?.to_string();
         // The worker says who it is each time: its id changes when its system is updated or it is renamed, and the
         // master's record follows.

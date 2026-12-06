@@ -771,3 +771,21 @@ fn a_call_ends_when_its_worker_restarts_even_if_the_same_master_calls_again() {
     assert_eq!(failure.code, "worker_restarted", "{failure}");
     let _ = std::fs::remove_dir_all(home);
 }
+
+#[test]
+fn a_worker_that_takes_the_connection_and_never_answers_is_given_up_on_within_a_minute() {
+    // Review of the first fix: every call says hello first, and a hello was waited for an hour.
+    let worker = Worker::new();
+    let (master, home) = master();
+    let mut machine = paired(&master, &worker);
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    machine.address = silent.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        let held: Vec<_> = silent.incoming().flatten().collect();
+        drop(held);
+    });
+    let started = std::time::Instant::now();
+    let failure = master.call(&machine, "status", &Value::Null).expect_err("a silent worker gives no answer");
+    assert!(started.elapsed() < Duration::from_secs(60), "waited {:?}: {failure}", started.elapsed());
+    let _ = std::fs::remove_dir_all(home);
+}
