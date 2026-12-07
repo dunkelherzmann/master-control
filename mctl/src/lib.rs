@@ -26,8 +26,12 @@ pub const PAIR_PORT: u16 = 47903;
 pub const WATCH_EVERY: Duration = Duration::from_secs(20);
 /// The longest a call waits for its answer: the longest a command may run (an hour), and a little more.
 const CALL_TIMEOUT: Duration = Duration::from_secs(3700);
-/// The longest a check on a waiting call's worker waits.
+/// The longest a hello waits for the worker.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+/// The least a check on a waiting call's worker waits. A check waits at most the time between two checks: a worker
+/// stopping can take one in and never answer it, and that must not hold the next check back (2026-12-06: the macOS
+/// runner's call ended 30 s after the restart). A check that isn't answered in time changes nothing.
+const CHECK_TIMEOUT_MIN: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
 pub struct Failure {
@@ -244,7 +248,7 @@ impl Master {
             // mean the worker no longer knows it. A slow, busy or unreachable worker is waited for. `list_tools` is
             // answered by the link itself, with no work for the agent.
             number += 1;
-            if let Err(failure) = exchange(machine, &json!({ "session": session, "number": number, "tool": "list_tools" }), PROBE_TIMEOUT) {
+            if let Err(failure) = exchange(machine, &json!({ "session": session, "number": number, "tool": "list_tools" }), self.watch_every.clamp(CHECK_TIMEOUT_MIN, PROBE_TIMEOUT)) {
                 if failure.code == "stale_session" {
                     return Err(Failure::new(
                         "worker_restarted",

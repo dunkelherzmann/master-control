@@ -736,6 +736,46 @@ fn a_call_ends_with_a_clear_error_when_its_worker_restarts_under_it() {
 }
 
 #[test]
+fn a_call_ends_soon_after_a_restart_even_when_a_check_went_unanswered() {
+    // A worker stopping takes in a check of the waiting call and never answers it (the macOS runner, 2026-12-06: a
+    // check sent while the worker stopped waited out its 30 s, and the call ended long after the restart). Here a
+    // listener on the worker's port takes every connection for a while and says nothing, as the stopping worker did.
+    let mut worker = Worker::new();
+    let (mut master, home) = master();
+    master.watch_every(Duration::from_millis(500));
+    let machine = paired(&master, &worker);
+    let master = std::sync::Arc::new(master);
+    let (sent, answered) = std::sync::mpsc::channel();
+    let (calling, called) = (master.clone(), machine.clone());
+    std::thread::spawn(move || {
+        let _ = sent.send(calling.call(&called, "exec", &json!({"command": long_command(), "timeout_s": 120})));
+    });
+    std::thread::sleep(Duration::from_millis(1000));
+    assert!(answered.try_recv().is_err(), "the long call is still going");
+    worker.stop();
+    let silent = std::net::TcpListener::bind(&worker.address).expect("the worker's port is free");
+    silent.set_nonblocking(true).unwrap();
+    let mut taken = Vec::new();
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        if let Ok((connection, _)) = silent.accept() {
+            taken.push(connection);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(silent);
+    assert!(!taken.is_empty(), "a check came while the worker was away");
+    // The connections stay open and unanswered until the test ends.
+    let restarted = std::time::Instant::now();
+    worker.restart();
+    let outcome = answered.recv_timeout(Duration::from_secs(15)).unwrap_or_else(|_| panic!("the call didn't end within 15 s of the restart"));
+    let failure = outcome.expect_err("a restarted worker never answers the call");
+    assert_eq!(failure.code, "worker_restarted", "{failure} after {:?}", restarted.elapsed());
+    drop(taken);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
 fn a_call_ends_with_a_clear_error_when_its_worker_is_unpaired_under_it() {
     // Review of master-control#80: a worker unpaired and restarted while a command runs answers the call's check
     // with `not_paired`, not `stale_session`, and the call waited out its hour.
