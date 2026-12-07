@@ -20,10 +20,12 @@
 
 <p align="center">
   <a href="https://github.com/dunkelherzmann/master-control/releases/latest"><img alt="Get the latest release" src="https://img.shields.io/badge/Get%20the%20latest%20release-1f6feb?style=for-the-badge&logo=github&logoColor=white" height="40"></a>
+  <br>
+  <sub>Release 0.2.3 is older than the app pictured below.</sub>
 </p>
 
 <p align="center">
-  <a href="#installing"><b>Install Master Control</b></a> ·
+  <a href="#downloads"><b>Download Master Control</b></a> ·
   <a href="https://github.com/dunkelherzmann/master-control/releases">Releases</a> ·
   <a href="AGENT-GUIDE.md">Agent guide</a> ·
   <a href="#herbs-apps">Herb's apps</a>
@@ -41,10 +43,10 @@
   <a href="#how-it-works">How it works</a> ·
   <a href="#what-an-agent-can-do-with-it">What an agent can do</a> ·
   <a href="#what-works-where">What works where</a> ·
-  <a href="#installing">Install</a> ·
+  <a href="#downloads">Downloads</a> ·
   <a href="#setting-it-up">Set up</a> ·
   <a href="#security-notes">Security</a> ·
-  <a href="#building-and-testing">Build</a> ·
+  <a href="#build-from-source">Build</a> ·
   <a href="#status">Status</a>
 </p>
 
@@ -54,7 +56,7 @@
   <tr>
     <td width="25%" valign="top">
       <h3>🖥️&nbsp;&nbsp;See and use</h3>
-      Screenshots, the window list, mouse, keyboard and clipboard, on the master and every worker.
+      The screen, mouse, keyboard and clipboard of the master and every worker.
     </td>
     <td width="25%" valign="top">
       <h3>🔎&nbsp;&nbsp;Inside windows</h3>
@@ -62,11 +64,11 @@
     </td>
     <td width="25%" valign="top">
       <h3>🔬&nbsp;&nbsp;Observe</h3>
-      Every program a run starts, every file it touches, every connection, and its crashes with a call stack.
+      What a program does while it runs, checked against rules you set.
     </td>
     <td width="25%" valign="top">
       <h3>⌨️&nbsp;&nbsp;Run things</h3>
-      Commands, long jobs you come back to, and files in and out, with admin rights where the machine allows it.
+      Commands and long jobs on any paired machine, in one call or several.
     </td>
   </tr>
 </table>
@@ -109,64 +111,68 @@ The agent gets these as an MCP server, a command line (`mctl call`) and an HTTP 
 
 ## Requirements
 
-- [Rust](https://rustup.rs), a recent stable version. Nothing else: there are no system libraries to install.
+- Nothing to install beforehand: there are no system libraries it needs.
 - Linux: an X11 session, or GNOME on Wayland, for the screen and input tools; the program tells which on its own.
   Start puts on the system whatever it lacks (the accessibility bus, sudo, gsettings) and the sudo rule for admin
   rights, asking for your password once. On GNOME under Wayland it also installs a small GNOME Shell extension,
   which starts working after the next sign-in.
 - Windows: an administrator account for observation.
-- macOS: Apple's Command Line Tools (`xcode-select --install`) to build the app.
 
-## Installing
+## Downloads
 
-Prebuilt files for macOS, Linux and Windows are on the
-[Releases](https://github.com/dunkelherzmann/master-control/releases) page, with how to open each. Or build it
-yourself, which takes a few minutes.
+Prebuilt files are on the [Releases](https://github.com/dunkelherzmann/master-control/releases/latest) page, with
+`SHA256SUMS.txt` to check them. They aren't signed or notarized; how to open each is below.
 
-```bash
-git clone https://github.com/dunkelherzmann/master-control.git
-```
+### macOS
 
-```bash
-cd master-control
-```
-
-**macOS**
-
-```bash
-macos/scripts/build.sh
-```
-
-This leaves `dist/Master Control.app`; drag it to Applications. The app is signed ad hoc and not notarized by Apple.
-One you built yourself opens without complaint. If you copy it to another Mac, macOS will refuse it at first
-("Apple could not verify…"). Clear the quarantine flag once:
+`Master-Control-<version>-macOS.zip`. Open it and move **Master Control** to Applications. Apple hasn't notarized
+it, so the first time macOS refuses to open it ("Apple could not verify…"): go to System Settings ▸ Privacy &
+Security and click **Open Anyway**, or run once in Terminal:
 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/Master Control.app"
 ```
 
-or use **Open Anyway** under System Settings → Privacy & Security.
+### Linux
 
-**Linux**
+`Master-Control-<version>-linux-x86_64.tar.gz` holds `master-control`: one static file that runs on any Linux
+without installing anything, and is the window, the master and the worker in one. Unpack it and put it wherever
+you like.
+
+### Windows
+
+`Master-Control-<version>-windows-x86_64.zip` holds `Master Control.exe`, a single file; put it wherever you like.
+It isn't signed, so SmartScreen stops it once ("Windows protected your PC"): choose **More info**, then **Run
+anyway**. With Smart App Control on, Windows 11 blocks every unsigned program; build it yourself there.
+
+## Build from source
+
+You need [Rust](https://rustup.rs) on every system. A build takes a few minutes.
+
+```bash
+git clone https://github.com/dunkelherzmann/master-control.git
+cd master-control
+```
+
+**macOS** (Apple's Command Line Tools: `xcode-select --install`). This leaves `dist/Master Control.app`; drag it to
+Applications. An app built on your own Mac opens without a warning.
+
+```bash
+macos/scripts/build.sh
+```
+
+**Linux** (`rustup target add x86_64-unknown-linux-musl` once). The program is
+`target/x86_64-unknown-linux-musl/release/master-control`.
 
 ```bash
 cargo build --release -p master-control --target x86_64-unknown-linux-musl
 ```
 
-The program is `target/x86_64-unknown-linux-musl/release/master-control`: one static file that runs on any Linux
-without installing anything, and is the window, the master and the worker in one. Put it wherever you like.
-(`rustup target add x86_64-unknown-linux-musl` first, if you haven't.)
-
-**Windows**
+**Windows.** The program is `target/release/master-control.exe`.
 
 ```bash
 cargo build --release -p master-control
 ```
-
-The program is `target/release/master-control.exe`. It is a single file; put it wherever you like.
-
-The prebuilt one isn't signed, so SmartScreen stops it once ("Windows protected your PC"): choose **More info**, then
-**Run anyway**. With Smart App Control on, Windows 11 blocks every unsigned program; build it yourself there.
 
 ## Setting it up
 
