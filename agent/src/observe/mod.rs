@@ -255,7 +255,7 @@ pub fn observe_start(agent: &Agent, args: &Value) -> Result<Value, ToolError> {
     let mut tracer = Command::new(&program);
     // Linux lets a program be traced only by the one that started it, unless told otherwise: following a program
     // that is already running then takes admin rights.
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     if request.attach.is_some() && tracer::attach_needs_root() {
         let may = Command::new("sudo").args(["-n", "true"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|status| status.success());
         if !may {
