@@ -1,15 +1,88 @@
-# Master Control
+<p align="center">
+  <img src="app/assets/icon.png" width="128" height="128" alt="Master Control icon: a brain drawn as a circuit board, marked MC, inside a ring of coloured arcs on a dark rounded square">
+</p>
 
-**Master Control** lets an AI coding agent use a computer the way you would at its desk, and watch what a program
-does while it runs. I built it to test my own apps on Linux, Windows and macOS without sitting at three keyboards.
+<h1 align="center">Master Control</h1>
 
-One machine is the **master**: the one your agent runs on. The others are **workers** you pair with it. The agent
-reaches all of them, the master included, through one set of tools.
+<p align="center">
+  <b>Lets an AI coding agent use a computer the way you would at its desk.</b><br>
+  It sees the screen, types, clicks and runs commands on Linux, Windows and macOS machines,<br>
+  and watches what a program does while it runs: the files, connections and crashes.
+</p>
 
-![The master's window, with two workers paired](design/screens/master.png)
+<p align="center">
+  <img alt="Rust" src="https://img.shields.io/badge/core-Rust-b7410e?style=flat-square&logo=rust">
+  <img alt="macOS · Linux · Windows" src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-1f6feb?style=flat-square">
+  <img alt="MCP · command line · HTTP" src="https://img.shields.io/badge/MCP%20%C2%B7%20CLI%20%C2%B7%20HTTP-3a3a3a?style=flat-square">
+  <a href="https://github.com/dunkelherzmann/master-control/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/dunkelherzmann/master-control?style=flat-square&label=release&color=3a3a3a"></a>
+  <img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-3a3a3a?style=flat-square">
+</p>
 
-It is early (version 0.x) and I use it daily on my own machines. Expect rough edges; [enhancements.md](enhancements.md) and [bugs.md](bugs.md) list
-what is missing and what hasn't been tried.
+<p align="center">
+  <a href="https://github.com/dunkelherzmann/master-control/releases/latest"><img alt="Get the latest release" src="https://img.shields.io/badge/Get%20the%20latest%20release-1f6feb?style=for-the-badge&logo=github&logoColor=white" height="40"></a>
+  <br>
+  <sub>Release 0.2.3 is older than the app pictured below.</sub>
+</p>
+
+<p align="center">
+  <a href="#downloads"><b>Download Master Control</b></a> ·
+  <a href="https://github.com/dunkelherzmann/master-control/releases">Releases</a> ·
+  <a href="AGENT-GUIDE.md">Agent guide</a> ·
+  <a href="#herbs-apps">Herb's apps</a>
+</p>
+
+<br>
+
+<p align="center">
+  <img src="design/screens/master.png" alt="Master Control's window on a Mac, set up as the master: Installed, two workers named linux and windows, and three numbered steps, Start, Pair and Cleanup, above an empty Activity box" width="420">
+  <br>
+  <sub>The master's window, with two workers paired: Start sets up the agents, Pair shows a code for a worker, Cleanup removes it all.</sub>
+</p>
+
+<p align="center">
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#what-an-agent-can-do-with-it">What an agent can do</a> ·
+  <a href="#what-works-where">What works where</a> ·
+  <a href="#downloads">Downloads</a> ·
+  <a href="#setting-it-up">Set up</a> ·
+  <a href="#security-notes">Security</a> ·
+  <a href="#build-from-source">Build</a> ·
+  <a href="#status">Status</a>
+</p>
+
+<br>
+
+<table>
+  <tr>
+    <td width="25%" valign="top">
+      <h3>🖥️&nbsp;&nbsp;See and use</h3>
+      The screen, mouse, keyboard and clipboard of the master and every worker.
+    </td>
+    <td width="25%" valign="top">
+      <h3>🔎&nbsp;&nbsp;Inside windows</h3>
+      Buttons, fields and labels by name, pressed or filled in without moving the pointer.
+    </td>
+    <td width="25%" valign="top">
+      <h3>🔬&nbsp;&nbsp;Observe</h3>
+      What a program does while it runs, checked against rules you set.
+    </td>
+    <td width="25%" valign="top">
+      <h3>⌨️&nbsp;&nbsp;Run things</h3>
+      Commands and long jobs on any paired machine, in one call or several.
+    </td>
+  </tr>
+</table>
+
+<br>
+
+## How it works
+
+1. **Master:** the machine your agent runs on. Start installs the master program and adds it as an MCP server to
+   the agents it finds.
+2. **Workers:** each other machine runs the same app as a worker, paired to the master with a short code.
+3. **One set of tools:** the agent reaches every machine, the master included, through the same tools, by machine
+   name.
+4. **A record:** every call goes into an audit log on the machine it ran on.
 
 ## What an agent can do with it
 
@@ -38,64 +111,68 @@ The agent gets these as an MCP server, a command line (`mctl call`) and an HTTP 
 
 ## Requirements
 
-- [Rust](https://rustup.rs), a recent stable version. Nothing else: there are no system libraries to install.
+- Nothing to install beforehand: there are no system libraries it needs.
 - Linux: an X11 session, or GNOME on Wayland, for the screen and input tools; the program tells which on its own.
   Start puts on the system whatever it lacks (the accessibility bus, sudo, gsettings) and the sudo rule for admin
   rights, asking for your password once. On GNOME under Wayland it also installs a small GNOME Shell extension,
   which starts working after the next sign-in.
 - Windows: an administrator account for observation.
-- macOS: Apple's Command Line Tools (`xcode-select --install`) to build the app.
 
-## Installing
+## Downloads
 
-Prebuilt files for macOS, Linux and Windows are on the
-[Releases](https://github.com/dunkelherzmann/master-control/releases) page, with how to open each. Or build it
-yourself, which takes a few minutes.
+Prebuilt files are on the [Releases](https://github.com/dunkelherzmann/master-control/releases/latest) page, with
+`SHA256SUMS.txt` to check them. They aren't signed or notarized; how to open each is below.
 
-```bash
-git clone https://github.com/dunkelherzmann/master-control.git
-```
+### macOS
 
-```bash
-cd master-control
-```
-
-**macOS**
-
-```bash
-macos/scripts/build.sh
-```
-
-This leaves `dist/Master Control.app`; drag it to Applications. The app is signed ad hoc and not notarized by Apple.
-One you built yourself opens without complaint. If you copy it to another Mac, macOS will refuse it at first
-("Apple could not verify…"). Clear the quarantine flag once:
+`Master-Control-<version>-macOS.zip`. Open it and move **Master Control** to Applications. Apple hasn't notarized
+it, so the first time macOS refuses to open it ("Apple could not verify…"): go to System Settings ▸ Privacy &
+Security and click **Open Anyway**, or run once in Terminal:
 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/Master Control.app"
 ```
 
-or use **Open Anyway** under System Settings → Privacy & Security.
+### Linux
 
-**Linux**
+`Master-Control-<version>-linux-x86_64.tar.gz` holds `master-control`: one static file that runs on any Linux
+without installing anything, and is the window, the master and the worker in one. Unpack it and put it wherever
+you like.
+
+### Windows
+
+`Master-Control-<version>-windows-x86_64.zip` holds `Master Control.exe`, a single file; put it wherever you like.
+It isn't signed, so SmartScreen stops it once ("Windows protected your PC"): choose **More info**, then **Run
+anyway**. With Smart App Control on, Windows 11 blocks every unsigned program; build it yourself there.
+
+## Build from source
+
+You need [Rust](https://rustup.rs) on every system. A build takes a few minutes.
+
+```bash
+git clone https://github.com/dunkelherzmann/master-control.git
+cd master-control
+```
+
+**macOS** (Apple's Command Line Tools: `xcode-select --install`). This leaves `dist/Master Control.app`; drag it to
+Applications. An app built on your own Mac opens without a warning.
+
+```bash
+macos/scripts/build.sh
+```
+
+**Linux** (`rustup target add x86_64-unknown-linux-musl` once). The program is
+`target/x86_64-unknown-linux-musl/release/master-control`.
 
 ```bash
 cargo build --release -p master-control --target x86_64-unknown-linux-musl
 ```
 
-The program is `target/x86_64-unknown-linux-musl/release/master-control`: one static file that runs on any Linux
-without installing anything, and is the window, the master and the worker in one. Put it wherever you like.
-(`rustup target add x86_64-unknown-linux-musl` first, if you haven't.)
-
-**Windows**
+**Windows.** The program is `target/release/master-control.exe`.
 
 ```bash
 cargo build --release -p master-control
 ```
-
-The program is `target/release/master-control.exe`. It is a single file; put it wherever you like.
-
-The prebuilt one isn't signed, so SmartScreen stops it once ("Windows protected your PC"): choose **More info**, then
-**Run anyway**. With Smart App Control on, Windows 11 blocks every unsigned program; build it yourself there.
 
 ## Setting it up
 
@@ -163,28 +240,46 @@ real windows and send real input, so run them on machines nobody is working on.
 The `VERSION` file holds the major and minor number. The patch number is the count of commits since that file
 last changed, so every build has its own version without anyone typing one. The About screen and `status` show it.
 
-## Open source
+## Status
 
-Master Control is free and open source under the [MIT License](LICENSE): use it, change it and share it, for
-personal or commercial work. Keep the copyright and license notice with any copy. Third-party components keep
-their own licenses; see [NOTICES](NOTICES).
+> [!IMPORTANT]
+> - **Works today:** commands, jobs and files, the screen and input, the inside of windows and observation on Linux,
+>   Windows and macOS, through MCP, `mctl call` and HTTP; I use it daily on my own machines.
+> - **Partly there:** Linux screen and input need X11 or GNOME on Wayland; observation on macOS has less detail;
+>   accessibility is tried with GTK 4 apps on Linux and classic Win32 controls on Windows.
+> - **Not yet:** closing windows, installing and stopping apps and recording the screen; other Wayland desktops;
+>   the window drawn with egui.
 
-## Support
-
-This is a tool I made for my own testing and share so others can use it. It is provided as is: no support is
-promised or given.
-
-What has been reported and what's done is tracked in the open: [bugs.md](bugs.md) and
+Master Control is a tool I made for my own testing and share so others can use it. It is provided as is: no support
+is promised or given. What has been reported and what's done is tracked in the open: [bugs.md](bugs.md) and
 [enhancements.md](enhancements.md).
 
-## Contributing
+---
 
-Bug reports, ideas and pull requests are welcome: open an
-[issue](https://github.com/dunkelherzmann/master-control/issues) or a pull request here. Contributions are
-accepted under the same MIT License.
+## Herb's apps
 
-## Contact
+Apps by dunkelherzmann, each for macOS, Linux and Windows unless it says otherwise.
 
-Contact me through my GitHub profile: [dunkelherzmann](https://github.com/dunkelherzmann).
+| &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | App | What it's for | Status |
+|:-:|---|---|---|
+| <img src="app/assets/icon.png" alt="" width="40" height="40"> | **Master Control** | Lets AI coding agents see and drive a computer, and watch what an app does | [Available](https://github.com/dunkelherzmann/master-control/releases/latest) |
+| <img src="https://raw.githubusercontent.com/dunkelherzmann/herbs-download-manager/main/app/assets/icon-128.png" alt="" width="40" height="40"> | **[Herb's Download Manager](https://github.com/dunkelherzmann/herbs-download-manager)** | Downloads over many connections and mirrors, with an Android app | [Available](https://github.com/dunkelherzmann/herbs-download-manager/releases/latest) |
+| <img src="https://raw.githubusercontent.com/dunkelherzmann/herbs-terminal/main/app/assets/icon-256.png" alt="" width="40" height="40"> | **[Herb's Terminal](https://github.com/dunkelherzmann/herbs-terminal)** | A terminal for administrators: every tab pairs a shell with a file explorer that follows it over SSH | [Available](https://github.com/dunkelherzmann/herbs-terminal/releases/latest) |
+| <img src="https://raw.githubusercontent.com/dunkelherzmann/ptz-control/main/linux/res/icons/128.png" alt="" width="40" height="40"> | **[PTZ Control](https://github.com/dunkelherzmann/ptz-control)** | Reads and sets pan, tilt and zoom on ONVIF and Axis cameras | [Available](https://github.com/dunkelherzmann/ptz-control/releases/latest) |
+| <img src="https://raw.githubusercontent.com/dunkelherzmann/herbs-contacts-optimizer/main/app/assets/icon-256.png" alt="" width="40" height="40"> | **[Herb's Contacts Optimizer](https://github.com/dunkelherzmann/herbs-contacts-optimizer)** | Cleans up address books: duplicates, merges, repairs and country codes | [Available](https://github.com/dunkelherzmann/herbs-contacts-optimizer/releases/latest) |
+| <img src="https://raw.githubusercontent.com/dunkelherzmann/gallery-syncer/main/app/assets/icon-256.png" alt="" width="40" height="40"> | **[Gallery Syncer](https://github.com/dunkelherzmann/gallery-syncer)** | Moves photos and videos, with their metadata, between a folder, Immich, iCloud Photos, Google Photos and Google Drive | [Available](https://github.com/dunkelherzmann/gallery-syncer/releases/latest) |
+| <img src="https://raw.githubusercontent.com/dunkelherzmann/remixer/main/icon/preview/icon-192.png" alt="" width="40" height="40"> | **[Herb's Remixer](https://github.com/dunkelherzmann/remixer)** | Splits, identifies and tags music (Android) | Early&nbsp;work |
 
-Copyright © 2026 Herbert Cisneros, developed with AI coding assistance.
+## Credits
+
+Written in Rust. The window draws itself with the Noto Sans font (SIL OFL 1.1); every library it carries, with its
+licence, is listed in [NOTICES](NOTICES).
+
+MIT licence: use it, change it, share it, for personal or commercial work; keep the copyright and licence notice
+with any copy. See [LICENSE](LICENSE). Copyright © 2026 Herbert Cisneros, developed with AI coding assistance.
+By dunkelherzmann (github.com/dunkelherzmann).
+
+<p align="center">
+  <img src="app/assets/icon.png" alt="" width="28"><br>
+  <sub>Master Control, one of Herb's apps.</sub>
+</p>
