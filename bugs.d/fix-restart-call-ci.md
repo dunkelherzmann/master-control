@@ -2,3 +2,6 @@
   - [x] Mac
   - [x] Linux
   - [x] Windows
+
+- [ ] 2026-12-07 (Mac, *found in testing* of #84, GitHub Actions run 47731586052): **`workers_announce_themselves_and_are_found_again_after_moving` failed once on the macOS runner.** After the worker restarted on another port, the 4 s scan heard no announcement (`heard` empty at master_and_worker.rs:319, "index out of bounds: the len is 0"); it passed in the same commit's other runs and in about 60 runs before. The worker announces when it starts and then every 2 s, so a 4 s scan should hear two; the cause isn't found yet.
+  - [ ] Mac
