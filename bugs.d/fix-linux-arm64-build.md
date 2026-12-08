@@ -1,2 +1,0 @@
-- [x] 2026-12-07 (Linux, *found in testing*: building the worker on the Mac's arm64 Linux VM): **mc-agent didn't build on arm64 Linux.** The observer's attach check called the x86_64 tracer's `attach_needs_root`, which is built only on x86_64, and the stack unwinder (framehop) was a dependency on every Linux. The attach check and framehop are now limited to x86_64 Linux, where the tracer is. On the arm64 VM (Ubuntu, Lima) the agent builds, its tests pass and clippy `-D warnings` is clean; it runs there as the worker `linux-vm`. #85
-  - [x] Linux
