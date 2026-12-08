@@ -354,7 +354,3 @@ marked *found in testing*.
 
 - [x] 2026-12-06 (Linux, *found in testing* of #74): **`a_tone_played_is_heard_with_its_time_level_and_pitch` fails while anything else plays sound on the machine.** It listens to the speaker, so Microsoft Edge playing on the Linux machine was heard as one 11 s sound from 0 s (`timed_out: true`) in two runs; the rest of the Linux run passed with that test skipped. It should listen to its own tone only, or skip with a message when other streams are playing. Fixed: on Linux the test plays and records on a silent output of its own (a PipeWire null sink, made with `pw-cli` and gone when it is), and plays a faint 440 Hz sound to the default output meanwhile to prove that only its own tone is heard. #77
   - [x] Linux
-- [x] 2026-12-08 (Mac, *found by check.sh's cargo audit*): **main failed cargo audit on serde_json 1.0.154 (RUSTSEC-2026-0649 and RUSTSEC-2026-0650),** so every check.sh failed its security line. Fix: Cargo.lock takes serde_json 1.0.157 (`cargo update -p serde_json`); the Cargo.toml files already allow it.
-  - [x] Mac
-  - [x] Linux
-  - [x] Windows

@@ -1,2 +1,6 @@
 - [ ] 2026-12-08 (Mac, *found by check.sh* of #87): **`a_call_ends_with_a_clear_error_when_its_worker_is_unpaired_under_it` can fail when its worker restarts.** The test stops the worker and starts it again on the same port at once, and the Mac said "can't listen on port 50846: Address already in use (os error 48)" (mctl/tests/master_and_worker.rs:50). The change it ran under only moved serde_json to 1.0.157 in Cargo.lock.
   - [ ] Mac
+- [x] 2026-12-08 (Mac, *found by check.sh's cargo audit*): **main failed cargo audit on serde_json 1.0.154 (RUSTSEC-2026-0649 and RUSTSEC-2026-0650),** so every check.sh failed its security line. Fix: Cargo.lock takes serde_json 1.0.157 (`cargo update -p serde_json`); the Cargo.toml files already allow it.
+  - [x] Mac
+  - [x] Linux
+  - [x] Windows
