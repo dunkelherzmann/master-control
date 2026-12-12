@@ -104,9 +104,60 @@ pub fn permissions() -> (bool, bool) {
     unsafe { (CGPreflightScreenCaptureAccess(), AXIsProcessTrusted()) }
 }
 
+/// The process macOS asks about for this one's permissions: the app (or program) that started it, unless that one
+/// gave up the responsibility, as the Claude app does for the servers it starts. A private libSystem call, looked up
+/// when needed so a macOS without it only loses this answer; None then.
+fn responsible_pid() -> Option<libc::pid_t> {
+    // SAFETY: the name is a zero-ended string; the symbol, when found, has this signature in every macOS that has it.
+    unsafe {
+        let symbol = libc::dlsym(libc::RTLD_DEFAULT, c"responsibility_get_pid_responsible_for_pid".as_ptr());
+        if symbol.is_null() {
+            return None;
+        }
+        let call: extern "C" fn(libc::pid_t) -> libc::pid_t = std::mem::transmute(symbol);
+        Some(call(libc::getpid())).filter(|pid| *pid > 0)
+    }
+}
+
+/// What to give the permissions to: the program macOS holds responsible for this process, or its app when it is
+/// one. A program put there by Master Control's launcher (`mctl-launch`) is that launcher.
+pub fn permissions_holder() -> String {
+    // SAFETY: plain calls; the buffer is as long as the length passed.
+    let path = unsafe {
+        let mut buffer = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        let length = match responsible_pid() {
+            Some(pid) => libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32),
+            None => 0,
+        };
+        String::from_utf8_lossy(&buffer[..length.max(0) as usize]).into_owned()
+    };
+    let path = if path.is_empty() { std::env::current_exe().map(|own| own.display().to_string()).unwrap_or_default() } else { path };
+    holder_of(&path)
+}
+
+/// The app a program is inside (System Settings lists apps), or the program itself.
+fn holder_of(path: &str) -> String {
+    match path.find(".app/Contents/") {
+        Some(end) => path[..end + 4].to_string(),
+        None => path.to_string(),
+    }
+}
+
+/// What to do about the permissions macOS hasn't given: which program to switch on, and in which panes.
+pub fn permission_advice(permissions: &[&str]) -> String {
+    let panes: Vec<String> = permissions.iter().map(|permission| format!("System Settings > Privacy & Security > {permission}")).collect();
+    format!(
+        "In {}, switch on {} (add it with + if it isn't listed), then start it again (an MCP server: restart the app that started it)",
+        panes.join(" and in "),
+        permissions_holder()
+    )
+}
+
 fn needs(permission: &str, what: &str) -> DesktopError {
     DesktopError::not_supported(format!(
-        "macOS hasn't given this program the {permission} permission, which {what} needs. Grant it in System Settings > Privacy & Security > {permission}, then start the worker again."
+        "macOS hasn't given {} the {permission} permission, which {what} needs. {}.",
+        permissions_holder(),
+        permission_advice(&[permission])
     ))
 }
 
@@ -1566,6 +1617,19 @@ impl Reading {
             }
             read
         }
+    }
+}
+
+#[cfg(test)]
+mod holder_tests {
+    use super::*;
+
+    #[test]
+    fn the_holder_is_the_app_a_program_is_in_or_the_program_itself() {
+        assert_eq!(holder_of("/Applications/Claude.app/Contents/MacOS/Claude"), "/Applications/Claude.app");
+        assert_eq!(holder_of("/Users/x/.local/opt/master-control/mctl"), "/Users/x/.local/opt/master-control/mctl");
+        // A program started under this test is held to whatever started the test run, which exists.
+        assert!(std::path::Path::new(&permissions_holder()).exists(), "{}", permissions_holder());
     }
 }
 

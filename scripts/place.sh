@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the commit of origin/main, checked out here, and puts it everywhere Master Control is installed, then proves each copy is the new one
 # by asking it for its version:
-#   the Mac      the master (~/.local/opt/master-control/mctl) and /Applications/Master Control.app
+#   the Mac      the master (~/.local/opt/master-control/lib/mctl, behind its launcher mctl) and /Applications/Master Control.app
 #   Linux        the worker (service master-control) and the app on the desktop: the same static program
 #   Windows      the worker (task "Master Control") and the app on the desktop
 #
@@ -23,6 +23,9 @@
 #     was interrupted) is confirmed, so a wait still under way doesn't undo it, if it was this commit
 #     that was being placed (kept beside the old programs: two builds of one commit needn't be the same bytes).
 #   - The window's check and the copy of the app are one command: a window opened meanwhile is never replaced.
+#   - The Mac's master runs behind a launcher (mctl/src/bin/mctl-launch.rs) that macOS's Accessibility and Screen
+#     Recording are given to: it is put in place once, and again only when its source changes, so a new master keeps
+#     both. A launcher put in place says so: the two permissions are then given again.
 set -eu
 MODE=place
 case "${1:-}" in --back | --drill) MODE="${1#--}"; shift ;; esac
@@ -37,6 +40,8 @@ WINDOWS_HOST="${MC_WINDOWS_HOST:-windows}"
 MASTER="$HOME/.local/opt/master-control/mctl"
 APP="${MC_PLACE_APP:-/Applications/Master Control.app}"  # another place only in scripts/place-test.sh
 KEPT="$HOME/.local/opt/master-control/previous"
+REAL="$HOME/.local/opt/master-control/lib/mctl"  # the master itself, behind the launcher at $MASTER
+STAMP="$HOME/.local/opt/master-control/lib/launcher.sum"  # the source of the launcher in place
 VERSION="$(scripts/version.sh)"
 COMMIT="$(git rev-parse HEAD)"
 DIR="mc-place-$(git rev-parse --short HEAD)"
@@ -126,7 +131,16 @@ mac_app() { # source: the window's check and the copy together
     if pgrep -f "^$APP/Contents/MacOS/master-control$" >/dev/null; then die "Master Control's window is open on the Mac: not replaced"; else rsync -a --checksum --delete "$1/" "$APP/" && codesign -v "$APP"; fi
 }
 # Moved into place: a copy over the old file keeps a signature that macOS kills it for.
-mac_master() { cp -p "$1" "$MASTER.new" && mv -f "$MASTER.new" "$MASTER"; }
+# Writable by no one else: the launcher refuses to start a master others could change.
+mac_master() { t="$MASTER"; [ ! -e "$REAL" ] || t="$REAL"; cp -p "$1" "$t.new" && chmod go-w "$t.new" && mv -f "$t.new" "$t"; }
+mac_launcher() { # the launcher in front of the master: put in place once, and again only when its source changed
+    # The stamp holds the launcher's source and the file put in place, so a launcher overwritten since is put back.
+    sum="$(cksum <mctl/src/bin/mctl-launch.rs)"
+    [ "$(cat "$STAMP" 2>/dev/null)" = "$sum $(cksum <"$MASTER")" ] && return 0
+    # Hardened runtime: the launcher ignores DYLD_* variables, so nothing can be loaded into it to borrow its permissions.
+    cp -p target/release/mctl-launch "$MASTER.new" && chmod go-w "$MASTER.new" && codesign --force --sign - -o runtime "$MASTER.new" && mv -f "$MASTER.new" "$MASTER" && echo "$sum $(cksum <"$MASTER")" >"$STAMP" || return 1
+    echo "  the Mac's launcher is new: in System Settings > Privacy & Security, give $MASTER Accessibility and Screen Recording (remove an old entry with -, then add it with +)"
+}
 app_number() { number "$1/Contents/MacOS/master-control"; }
 number() { "$@" --version | cut -d' ' -f2; }
 
@@ -195,16 +209,18 @@ for machine in "$@"; do
         # What this run finds, to go back to if it fails; then what `--back` goes back to, unless it is this version.
         FOUND="$KEPT.found"
         [ -n "$(number "$MASTER")" ] && [ -n "$(app_number "$APP")" ] || die "the Mac's installed copies don't say what they are; nothing was replaced"
-        rm -rf "$FOUND" && mkdir -p "$FOUND" "$KEPT" && cp -p "$MASTER" "$FOUND/mctl" && ditto "$APP" "$FOUND/Master Control.app" || die "the Mac's copies couldn't be kept; nothing was replaced"
+        # Once: the master moves behind the launcher, which mac_launcher puts where it was.
+        [ -e "$REAL" ] || { mkdir -p "$(dirname "$REAL")" && cp -p "$MASTER" "$REAL"; } || die "the Mac's master couldn't be moved behind its launcher; nothing was replaced"
+        rm -rf "$FOUND" && mkdir -p "$FOUND" "$KEPT" && cp -p "$REAL" "$FOUND/mctl" && ditto "$APP" "$FOUND/Master Control.app" || die "the Mac's copies couldn't be kept; nothing was replaced"
         if [ "$(number "$MASTER")" != "$VERSION" ]; then
             cp -p "$FOUND/mctl" "$KEPT/mctl.new" && mv -f "$KEPT/mctl.new" "$KEPT/mctl" || die "the Mac's master couldn't be kept; nothing was replaced"
         fi
         if [ "$(app_number "$APP")" != "$VERSION" ]; then
             rm -rf "$KEPT/new.app" && ditto "$FOUND/Master Control.app" "$KEPT/new.app" && rm -rf "$KEPT/Master Control.app" && mv "$KEPT/new.app" "$KEPT/Master Control.app" || die "the Mac's app couldn't be kept; nothing was replaced"
         fi
-        if mac_app "$BUILT" && mac_master target/release/mctl && [ "$(number "$MASTER")" = "$VERSION" ] && [ "$(app_number "$APP")" = "$VERSION" ]; then rm -rf "$FOUND"; else
+        if mac_app "$BUILT" && mac_master target/release/mctl && mac_launcher && [ "$(number "$MASTER")" = "$VERSION" ] && [ "$(app_number "$APP")" = "$VERSION" ]; then rm -rf "$FOUND"; else
             # mac_app checks the window again: one opened in these seconds isn't replaced.
-            if mac_master "$FOUND/mctl" && { (mac_app "$FOUND/Master Control.app") || true; } && diff -rq "$FOUND/Master Control.app" "$APP" >/dev/null && cmp -s "$FOUND/mctl" "$MASTER"; then die "the Mac's replacement failed; it was put back as it was"; fi
+            if mac_master "$FOUND/mctl" && { (mac_app "$FOUND/Master Control.app") || true; } && diff -rq "$FOUND/Master Control.app" "$APP" >/dev/null && cmp -s "$FOUND/mctl" "$REAL"; then die "the Mac's replacement failed; it was put back as it was"; fi
             die "the Mac's replacement failed, and it couldn't be put back; what was there is in $FOUND"
         fi
         echo "  the Mac's master and app: $VERSION"

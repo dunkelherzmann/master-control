@@ -70,7 +70,9 @@ no `machine` argument.
 2. Every other tool takes `machine`: a name from that list.
 3. Call `status` on a machine before relying on it. `capabilities` says what works there (`screen`, `input`,
    `accessibility`, `observe`), `elevated` whether commands can run with admin rights, and `permissions_needed`
-   what the user still has to allow (on macOS: Screen Recording, Accessibility).
+   what the user still has to allow (on macOS: Screen Recording, Accessibility), with `permissions_for`, the program
+   to give them to, and `permissions_advice`, where. Tell the user that line as it is: macOS asks about the program
+   that started the server, not always the server itself.
 
 ## The tools
 

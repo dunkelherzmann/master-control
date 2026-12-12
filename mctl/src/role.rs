@@ -81,9 +81,12 @@ pub fn start(any_network: bool) -> io::Result<Vec<String>> {
     let mut done = mc_agent::install::system_setup();
     let program = installed_program();
     let current = std::env::current_exe()?;
-    if current != program {
-        place(&current, &program)?;
-        done.push(format!("the program is at {}", program.display()));
+    // Behind the Mac's launcher (`mctl-launch`) the program itself is `lib/mctl`, and the launcher stays as it is.
+    let behind = program.with_file_name("lib").join("mctl");
+    let target = if behind.exists() { behind } else { program.clone() };
+    if current != target {
+        place(&current, &target)?;
+        done.push(format!("the program is at {}", target.display()));
     }
     done.extend(firewall(true, any_network));
     // The guide for the agents, beside the program: one that can read files but not run commands finds it there.
@@ -112,6 +115,11 @@ pub fn cleanup(master: Master) -> io::Result<Vec<String>> {
     }
     let program = installed_program();
     let _ = std::fs::remove_file(program.with_file_name(crate::agents::GUIDE_FILE));
+    // Behind the Mac's launcher the program itself is in lib/, which goes too.
+    let behind = program.with_file_name("lib");
+    if behind.join("mctl").exists() && std::fs::remove_dir_all(&behind).is_ok() {
+        done.push(format!("removed {}", behind.display()));
+    }
     if std::env::current_exe().ok().as_ref() != Some(&program) && std::fs::remove_file(&program).is_ok() {
         let _ = std::fs::remove_dir(install_folder());
         done.push(format!("removed {}", program.display()));

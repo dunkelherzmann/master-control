@@ -433,6 +433,17 @@ pub fn ready() -> (bool, bool, Vec<&'static str>) {
     }
 }
 
+/// On macOS, with a permission missing: the program to give it to, and what to do. None elsewhere, or with nothing
+/// missing.
+pub fn permissions_advice(missing: &[&str]) -> Option<(String, String)> {
+    #[cfg(target_os = "macos")]
+    if !missing.is_empty() {
+        return Some((macos::permissions_holder(), macos::permission_advice(missing)));
+    }
+    let _ = missing;
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
