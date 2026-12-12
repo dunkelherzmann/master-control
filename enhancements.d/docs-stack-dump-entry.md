@@ -1,0 +1,4 @@
+- [ ] 2026-12-12: **`stack` and `dump` tools, built on each system's own dump calls.** Herbert: "stack and dump tools in Master Control, built on each system's own dump calls." From the x64dbg study (item 2): no debugger, the system's own calls. `stack` prints every thread's stack of a process; `dump` writes a dump to pull. Windows: a minidump (`MiniDumpWriteDump`, Error Reporting's LocalDumps for a crash). Linux: a core, or `gdb -batch`. Mac: `sample`. Limits to design for: the Mac refuses hardened and system apps with SIP on; Linux `ptrace_scope`, Flatpak without `--devel`; the prototype's machine-wide LocalDumps key needed admin (`observer.py:921-926`), the user's key is untested. Bounds: only a process the run started, never elevated, a size and time limit. Closes the open lines above on `stack`/`dump` not built and the Windows crash with no backtrace.
+  - [ ] Mac
+  - [ ] Linux
+  - [ ] Windows
