@@ -133,9 +133,10 @@ mac_app() { # source: the window's check and the copy together
 # Moved into place: a copy over the old file keeps a signature that macOS kills it for.
 mac_master() { t="$MASTER"; [ ! -e "$REAL" ] || t="$REAL"; cp -p "$1" "$t.new" && mv -f "$t.new" "$t"; }
 mac_launcher() { # the launcher in front of the master: put in place once, and again only when its source changed
+    # The stamp holds the launcher's source and the file put in place, so a launcher overwritten since is put back.
     sum="$(cksum <mctl/src/bin/mctl-launch.rs)"
-    [ "$(cat "$STAMP" 2>/dev/null)" = "$sum" ] && return 0
-    cp -p target/release/mctl-launch "$MASTER.new" && mv -f "$MASTER.new" "$MASTER" && echo "$sum" >"$STAMP" || return 1
+    [ "$(cat "$STAMP" 2>/dev/null)" = "$sum $(cksum <"$MASTER")" ] && return 0
+    cp -p target/release/mctl-launch "$MASTER.new" && mv -f "$MASTER.new" "$MASTER" && echo "$sum $(cksum <"$MASTER")" >"$STAMP" || return 1
     echo "  the Mac's launcher is new: in System Settings > Privacy & Security, give $MASTER Accessibility and Screen Recording (remove an old entry with -, then add it with +)"
 }
 app_number() { number "$1/Contents/MacOS/master-control"; }

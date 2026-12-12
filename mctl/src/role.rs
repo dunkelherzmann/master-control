@@ -115,6 +115,11 @@ pub fn cleanup(master: Master) -> io::Result<Vec<String>> {
     }
     let program = installed_program();
     let _ = std::fs::remove_file(program.with_file_name(crate::agents::GUIDE_FILE));
+    // Behind the Mac's launcher the program itself is in lib/, which goes too.
+    let behind = program.with_file_name("lib");
+    if behind.join("mctl").exists() && std::fs::remove_dir_all(&behind).is_ok() {
+        done.push(format!("removed {}", behind.display()));
+    }
     if std::env::current_exe().ok().as_ref() != Some(&program) && std::fs::remove_file(&program).is_ok() {
         let _ = std::fs::remove_dir(install_folder());
         done.push(format!("removed {}", program.display()));

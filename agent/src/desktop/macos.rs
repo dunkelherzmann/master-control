@@ -132,10 +132,12 @@ fn holder_of(path: &str) -> String {
     }
 }
 
-/// What to do about a permission macOS hasn't given: which program to tick, and where.
-pub fn permission_advice(permission: &str) -> String {
+/// What to do about the permissions macOS hasn't given: which program to switch on, and in which panes.
+pub fn permission_advice(permissions: &[&str]) -> String {
+    let panes: Vec<String> = permissions.iter().map(|permission| format!("System Settings > Privacy & Security > {permission}")).collect();
     format!(
-        "In System Settings > Privacy & Security > {permission}, switch on {} (add it with + if it isn't listed), then start it again: an MCP server, by starting a new session",
+        "In {}, switch on {} (add it with + if it isn't listed), then start it again (an MCP server: restart the app that started it)",
+        panes.join(" and in "),
         permissions_holder()
     )
 }
@@ -144,7 +146,7 @@ fn needs(permission: &str, what: &str) -> DesktopError {
     DesktopError::not_supported(format!(
         "macOS hasn't given {} the {permission} permission, which {what} needs. {}.",
         permissions_holder(),
-        permission_advice(permission)
+        permission_advice(&[permission])
     ))
 }
 

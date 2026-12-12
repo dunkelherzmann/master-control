@@ -438,7 +438,7 @@ pub fn ready() -> (bool, bool, Vec<&'static str>) {
 pub fn permissions_advice(missing: &[&str]) -> Option<(String, String)> {
     #[cfg(target_os = "macos")]
     if !missing.is_empty() {
-        return Some((macos::permissions_holder(), macos::permission_advice(&missing.join(" and "))));
+        return Some((macos::permissions_holder(), macos::permission_advice(missing)));
     }
     let _ = missing;
     None
