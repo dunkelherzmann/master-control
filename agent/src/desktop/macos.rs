@@ -104,10 +104,19 @@ pub fn permissions() -> (bool, bool) {
     unsafe { (CGPreflightScreenCaptureAccess(), AXIsProcessTrusted()) }
 }
 
-extern "C" {
-    /// The process macOS asks about for this one's permissions: the app (or program) that started it, unless that
-    /// one gave up the responsibility, as the Claude app does for the servers it starts. In libSystem.
-    fn responsibility_get_pid_responsible_for_pid(pid: libc::pid_t) -> libc::pid_t;
+/// The process macOS asks about for this one's permissions: the app (or program) that started it, unless that one
+/// gave up the responsibility, as the Claude app does for the servers it starts. A private libSystem call, looked up
+/// when needed so a macOS without it only loses this answer; None then.
+fn responsible_pid() -> Option<libc::pid_t> {
+    // SAFETY: the name is a zero-ended string; the symbol, when found, has this signature in every macOS that has it.
+    unsafe {
+        let symbol = libc::dlsym(libc::RTLD_DEFAULT, c"responsibility_get_pid_responsible_for_pid".as_ptr());
+        if symbol.is_null() {
+            return None;
+        }
+        let call: extern "C" fn(libc::pid_t) -> libc::pid_t = std::mem::transmute(symbol);
+        Some(call(libc::getpid())).filter(|pid| *pid > 0)
+    }
 }
 
 /// What to give the permissions to: the program macOS holds responsible for this process, or its app when it is
@@ -115,9 +124,11 @@ extern "C" {
 pub fn permissions_holder() -> String {
     // SAFETY: plain calls; the buffer is as long as the length passed.
     let path = unsafe {
-        let pid = responsibility_get_pid_responsible_for_pid(libc::getpid());
         let mut buffer = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-        let length = if pid > 0 { libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) } else { 0 };
+        let length = match responsible_pid() {
+            Some(pid) => libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32),
+            None => 0,
+        };
         String::from_utf8_lossy(&buffer[..length.max(0) as usize]).into_owned()
     };
     let path = if path.is_empty() { std::env::current_exe().map(|own| own.display().to_string()).unwrap_or_default() } else { path };
