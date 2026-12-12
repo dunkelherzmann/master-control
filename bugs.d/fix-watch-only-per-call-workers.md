@@ -1,2 +1,0 @@
-- [x] 2026-12-12 (Mac master, *found by W4's check.sh*): **with the master 0.2.271 on the Mac and the 0.2.216 workers, any second call to a worker ended a long call with a false `worker_restarted`** (the worker's pid unchanged), so every check.sh with Linux or Windows failed. The master checks on a waiting call through its conversation, but the older workers end every conversation at each hello. Now only a worker whose hello says `conversations_apart` is checked on; an older one's calls are waited for as before.
-  - [x] Mac
