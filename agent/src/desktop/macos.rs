@@ -104,9 +104,47 @@ pub fn permissions() -> (bool, bool) {
     unsafe { (CGPreflightScreenCaptureAccess(), AXIsProcessTrusted()) }
 }
 
+extern "C" {
+    /// The process macOS asks about for this one's permissions: the app (or program) that started it, unless that
+    /// one gave up the responsibility, as the Claude app does for the servers it starts. In libSystem.
+    fn responsibility_get_pid_responsible_for_pid(pid: libc::pid_t) -> libc::pid_t;
+}
+
+/// What to give the permissions to: the program macOS holds responsible for this process, or its app when it is
+/// one. A program put there by Master Control's launcher (`mctl-launch`) is that launcher.
+pub fn permissions_holder() -> String {
+    // SAFETY: plain calls; the buffer is as long as the length passed.
+    let path = unsafe {
+        let pid = responsibility_get_pid_responsible_for_pid(libc::getpid());
+        let mut buffer = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        let length = if pid > 0 { libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) } else { 0 };
+        String::from_utf8_lossy(&buffer[..length.max(0) as usize]).into_owned()
+    };
+    let path = if path.is_empty() { std::env::current_exe().map(|own| own.display().to_string()).unwrap_or_default() } else { path };
+    holder_of(&path)
+}
+
+/// The app a program is inside (System Settings lists apps), or the program itself.
+fn holder_of(path: &str) -> String {
+    match path.find(".app/Contents/") {
+        Some(end) => path[..end + 4].to_string(),
+        None => path.to_string(),
+    }
+}
+
+/// What to do about a permission macOS hasn't given: which program to tick, and where.
+pub fn permission_advice(permission: &str) -> String {
+    format!(
+        "In System Settings > Privacy & Security > {permission}, switch on {} (add it with + if it isn't listed), then start it again: an MCP server, by starting a new session",
+        permissions_holder()
+    )
+}
+
 fn needs(permission: &str, what: &str) -> DesktopError {
     DesktopError::not_supported(format!(
-        "macOS hasn't given this program the {permission} permission, which {what} needs. Grant it in System Settings > Privacy & Security > {permission}, then start the worker again."
+        "macOS hasn't given {} the {permission} permission, which {what} needs. {}.",
+        permissions_holder(),
+        permission_advice(permission)
     ))
 }
 
@@ -1566,6 +1604,19 @@ impl Reading {
             }
             read
         }
+    }
+}
+
+#[cfg(test)]
+mod holder_tests {
+    use super::*;
+
+    #[test]
+    fn the_holder_is_the_app_a_program_is_in_or_the_program_itself() {
+        assert_eq!(holder_of("/Applications/Claude.app/Contents/MacOS/Claude"), "/Applications/Claude.app");
+        assert_eq!(holder_of("/Users/x/.local/opt/master-control/mctl"), "/Users/x/.local/opt/master-control/mctl");
+        // A program started under this test is held to whatever started the test run, which exists.
+        assert!(std::path::Path::new(&permissions_holder()).exists(), "{}", permissions_holder());
     }
 }
 

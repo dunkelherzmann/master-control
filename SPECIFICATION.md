@@ -121,7 +121,13 @@ reports no screen or input and says why. Pictures and input refuse while the scr
 
 Permissions the user grants once: on macOS Screen Recording (pictures, and other apps' window titles) and
 Accessibility (input, raising windows) for the agent, in System Settings; until then the tools that need one say
-which, and `status` lists what is still needed. On macOS positions are in points, and a picture of a dense
+which, and to which program, and `status` lists what is still needed, `permissions_for` (the program macOS holds
+responsible: the app that started this one, or the program itself when that app gave up the responsibility, as the
+Claude app does for its MCP servers) and `permissions_advice` (what to switch on, and where). A program signed ad hoc
+is known to macOS by the hash of its bytes, so on the Mac the master runs behind a small launcher (`mctl`, from
+`mctl/src/bin/mctl-launch.rs`) that starts the master itself (`lib/mctl`) as its child: the permissions go to the
+launcher, whose bytes stay the same from build to build, and a new master keeps them. `scripts/place.sh` puts the
+launcher in place once, and again only when its source changes, and then says the permissions must be given again. On macOS positions are in points, and a picture of a dense
 display has more pixels than points, which the tools account for; on Windows the agent
 starts at sign-in with highest privileges; on Linux the helper gets root.
 

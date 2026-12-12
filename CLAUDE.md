@@ -49,7 +49,10 @@ on Linux, Windows and macOS. Rust core; it productises the `master-control` skil
   `master-control`) and Windows (task "Master Control"), both paired; the Windows firewall rule covers public
   networks too (his choice).
 - **The master** is `~/.local/opt/master-control/mctl` (`machines`, `call MACHINE TOOL JSON`, `mcp`) and is Claude
-  Code's `master-control` MCP server on the Mac. After rebuilding, copy the new `target/release/mctl` there. The
+  Code's `master-control` MCP server on the Mac. It is the launcher (`mctl/src/bin/mctl-launch.rs`) that holds
+  Accessibility and Screen Recording; the master itself is `lib/mctl` beside it. Install with `scripts/place.sh mac`,
+  never by copying `target/release/mctl` over `mctl`: that drops the launcher, and the next Claude app server loses
+  both permissions (2026-12-12). Change the launcher only when it must: a new one needs both permissions again. The
   old skill's `mctl` stays on PATH for `mctl test` and the projects' test scripts.
 - A remote install that builds `origin/main` or a sent commit: check on that machine that it built the commit
   you meant before calling it installed.

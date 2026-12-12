@@ -48,7 +48,7 @@ LINUX_HOST=linux WINDOWS_HOST=windows
 REAL="$PWD"
 machines() { # old version everywhere
     F="$TMP/full"; rm -rf "$F"; mkdir -p "$F/bin" "$F/repo/scripts" "$F/repo/macos/scripts" "$F/home/.local/opt/master-control" "$F/lin/.local/bin" "$F/lin/Desktop" "$F/app/Contents/MacOS"
-    cp "$REAL/scripts/place.sh" "$F/repo/scripts/"; printf '#!/bin/sh\necho 9\n' >"$F/repo/scripts/version.sh"
+    cp "$REAL/scripts/place.sh" "$F/repo/scripts/"; mkdir -p "$F/repo/mctl/src/bin"; echo "// launcher 1" >"$F/repo/mctl/src/bin/mctl-launch.rs"; printf '#!/bin/sh\necho 9\n' >"$F/repo/scripts/version.sh"
     program() { printf '#!/bin/sh\n[ "${1:-}" = --version ] && echo "prog %s" && exit\n[ "${NOSTART:-}" ] && [ %s = 9 ] && exit 0\nrm -f "$HOME/.local/bin/mc-agent"; cp "$0" "$HOME/.local/bin/mc-agent"; echo %s >"$HOME/running"\n' "$2" "$2" "$2" >"$1"; chmod +x "$1"; touch -t 202601010000 "$1"; }  # same size and time, as a build's can be: only the contents tell
     program "$F/lin/.local/bin/mc-agent" 8; program "$F/lin/Desktop/master-control" 8; echo 8 >"$F/lin/running"
     printf '#!/bin/sh\n[ "$1" = --version ] && echo "mctl 8" && exit\n[ "$1" = call ] && echo "$2" >>"%s/asked" && [ "$2" = box ] && echo "{\\"version\\":\\"$(cat %s/lin/running)\\"}"\n' "$F" "$F" >"$F/home/.local/opt/master-control/mctl"
@@ -67,8 +67,9 @@ X
     printf '#!/bin/sh\n[ -n "${OPENS:-}" ] && { echo x >>"%s/pg"; [ "$(wc -l <"%s/pg")" -ge 2 ]; exit; }\nexit ${WINDOW_OPEN:-1}\n' "$F" "$F" >"$F/bin/pgrep"; printf '#!/bin/sh\nexit ${BADSIGN:-0}\n' >"$F/bin/codesign"
     printf '#!/bin/sh\n[ -z "${NODITTO:-}" ] && cp -Rp "$1" "$2"\n' >"$F/bin/ditto"; printf '#!/bin/sh\n/bin/sleep 0.02\n' >"$F/bin/sleep"
     printf '#!/bin/sh\n[ "$1" = status ] && exit; [ "$1" = archive ] && exit; [ "$1" = fetch ] && exit ${NONET:-0}; [ "$2" = HEAD ] && [ -n "${BRANCH:-}" ] && echo def && exit; echo abc\n' >"$F/bin/git"
-    printf '#!/bin/sh\n[ -z "${NOBUILD:-}" ] || exit 1; mkdir -p target/release; sed "s/mctl 8/mctl 9/" "$HOME/.local/opt/master-control/mctl" >target/release/mctl; chmod +x target/release/mctl\n' >"$F/bin/cargo"
+    printf '#!/bin/sh\n[ -z "${NOBUILD:-}" ] || exit 1; mkdir -p target/release; sed "s/mctl 8/mctl 9/" "%s/mctl8" >target/release/mctl; printf "#!/bin/sh\\nexec \\"\\$(dirname \\"\\$0\\")/lib/mctl\\" \\"\\$@\\"\\n" >target/release/mctl-launch; chmod +x target/release/mctl target/release/mctl-launch\n' "$F" >"$F/bin/cargo"
     printf '#!/bin/sh\nmkdir -p "dist/Master Control.app/Contents/MacOS"; cp -p "%s/new" "dist/Master Control.app/Contents/MacOS/master-control"\n' "$F" >"$F/repo/macos/scripts/build.sh"
+    cp "$F/home/.local/opt/master-control/mctl" "$F/mctl8"
     program "$F/new" 9; chmod +x "$F"/bin/* "$F/repo/macos/scripts/build.sh" "$F/repo/scripts/"* "$F/home/.local/opt/master-control/mctl"
 }
 place() { OUT="$(cd "$F/repo" && env HOME="$F/home" PATH="$F/bin:$PATH" MC_PLACE_APP="$F/app" MC_LINUX_HOST=box MC_WINDOWS_HOST=pc MC_PLACE_WAIT="${WAIT:-3}" "$@" 2>&1)" && GOT=ok || GOT=fail; }
@@ -100,6 +101,11 @@ OLDLIN="worker 8 app 8 kept none/none"
 machines; place scripts/place.sh mac; expect "mac: placed, the old kept" ok "$OLDLIN $NEWMAC" "placed 9"
 place scripts/place.sh mac; expect "mac: a second run keeps the way back" ok "$OLDLIN $NEWMAC" "placed 9"
 place scripts/place.sh --back mac; expect "mac: put back" ok "$OLDLIN mac 8/8 kept 8/8" "master 8, app 8"
+# The launcher: put in front of the master once, kept while its source is the same, put in place again when it changes.
+M="$F/home/.local/opt/master-control"
+machines; place scripts/place.sh mac; grep -q 'lib/mctl' "$M/mctl" && [ "$(v "$M/lib/mctl")" = 9 ] && [[ "$OUT" == *"launcher is new"* ]] && echo "ok   mac: the master moves behind the launcher" || { echo "FAIL mac launcher: $OUT"; FAILED=1; }
+echo "# given its permissions" >>"$M/mctl"; place scripts/place.sh mac; grep -q 'given its permissions' "$M/mctl" && [[ "$OUT" != *"launcher is new"* ]] && [ "$(v "$M/mctl")" = 9 ] && echo "ok   mac: a new master leaves the launcher as it was" || { echo "FAIL mac launcher kept: $OUT"; FAILED=1; }
+echo "// launcher 2" >"$F/repo/mctl/src/bin/mctl-launch.rs"; place scripts/place.sh mac; ! grep -q 'given its permissions' "$M/mctl" && [[ "$OUT" == *"launcher is new"* ]] && echo "ok   mac: a changed launcher is put in place and said" || { echo "FAIL mac launcher changed: $OUT"; FAILED=1; }
 machines; place env NODITTO=1 scripts/place.sh mac; expect "mac: what can't be kept isn't replaced" fail "$OLDLIN $OLDMAC" "nothing was replaced"
 machines; place scripts/place.sh mac; printf '#!/bin/sh\nexit 1\n' >"$F/home/.local/opt/master-control/mctl"; place scripts/place.sh mac; expect "mac: a program that says no version isn't kept" fail "$OLDLIN mac /9 kept 8/8" "nothing was replaced"
 machines; place scripts/place.sh mac; program "$F/app/Contents/MacOS/master-control" 8; place env BADSIGN=1 scripts/place.sh mac; expect "mac: put back to what this run found, not to what is kept" fail "$OLDLIN mac 9/8 kept 8/8" "put back as it was"

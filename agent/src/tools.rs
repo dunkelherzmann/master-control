@@ -641,7 +641,8 @@ fn lossy(bytes: Vec<u8>) -> String {
 
 fn status(agent: &Agent, _args: &Value) -> Result<Value, ToolError> {
     let (screen, input, permissions_needed) = crate::desktop::ready();
-    Ok(json!({
+    let advice = crate::desktop::permissions_advice(&permissions_needed);
+    let mut answer = json!({
         "name": "master-control",
         "version": crate::VERSION,
         "os": std::env::consts::OS,
@@ -673,7 +674,13 @@ fn status(agent: &Agent, _args: &Value) -> Result<Value, ToolError> {
             "accessibility": if cfg!(target_os = "macos") { input } else { screen },
             "observe": crate::observe::BUILT_IN,
         },
-    }))
+    });
+    // macOS: which program the permissions go to (the one macOS holds responsible, not always this one), and how.
+    if let Some((holder, what_to_do)) = advice {
+        answer["permissions_for"] = json!(holder);
+        answer["permissions_advice"] = json!(what_to_do);
+    }
+    Ok(answer)
 }
 
 fn job_state(job: &Job) -> Value {
