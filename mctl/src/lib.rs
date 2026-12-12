@@ -266,8 +266,9 @@ impl Master {
         }
     }
 
-    /// Starts a conversation with a worker; returns its id.
-    fn hello(&self, machine: &Machine) -> Result<String, Failure> {
+    /// Starts a conversation with a worker; returns its id, and whether the worker keeps each conversation apart
+    /// (`conversations_apart`): only then can a waiting call be checked on through its own.
+    fn hello(&self, machine: &Machine) -> Result<(String, bool), Failure> {
         // Answered at once by a working worker; one that takes the connection and stays silent isn't waited for an hour.
         let greeting = exchange(machine, &json!({ "hello": true }), PROBE_TIMEOUT)?;
         let session = greeting["session"].as_str().ok_or_else(|| Failure::new("failed", "the worker gave no session"))?.to_string();
@@ -280,20 +281,24 @@ impl Master {
                 let _ = self.save(&machines);
             }
         }
-        Ok(session)
+        Ok((session, greeting["conversations_apart"] == true))
     }
 
     /// Runs one of a worker's tools, in a conversation of its own: calls running side by side never see each other's
     /// numbers, so a refused number always means the worker lost the conversation.
     pub fn call(&self, machine: &Machine, tool: &str, args: &Value) -> Result<Value, Failure> {
         for attempt in 0..2 {
-            let session = self.hello(machine)?;
+            let (session, apart) = self.hello(machine)?;
             let mut message = json!({ "session": session, "number": 1, "tool": tool, "args": args });
             if let Some(work) = &self.work_session {
                 message["work_session"] = json!(work);
                 self.worked_on.lock().unwrap().insert(machine.name.clone());
             }
-            match self.exchange_watched(machine, &message, &session) {
+            // A worker from before 2026-12-06 ends every conversation at each hello, so a check would find this one
+            // gone whenever another call began and end the call as restarted (2026-12-12, the master 0.2.271 beside
+            // 0.2.216 workers): its call is waited for as then.
+            let outcome = if apart { self.exchange_watched(machine, &message, &session) } else { exchange(machine, &message, CALL_TIMEOUT) };
+            match outcome {
                 // The worker restarted between the hello and the message: begin another, once.
                 Err(failure) if failure.code == "stale_session" && attempt == 0 => {}
                 other => return other,

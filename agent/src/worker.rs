@@ -140,7 +140,9 @@ fn sealed(agent: &Agent, shared: &Mutex<Shared>, request: Request, body: &[u8]) 
             }
         }
         state.sessions.insert(session.clone(), Conversation { last: 0, used: std::time::Instant::now() });
-        json!({ "ok": { "session": session, "id": state.id, "name": state.name, "identity": crate::identity::this_machine().to_json(), "version": crate::VERSION } })
+        // `conversations_apart` tells the master it may check on a waiting call through its conversation: a worker
+        // before 2026-12-06 ended every conversation at each hello and never said this.
+        json!({ "ok": { "session": session, "conversations_apart": true, "id": state.id, "name": state.name, "identity": crate::identity::this_machine().to_json(), "version": crate::VERSION } })
     } else {
         let fresh = {
             let mut state = shared.lock().unwrap();

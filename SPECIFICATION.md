@@ -304,7 +304,7 @@ Windows a guard can be a registry key (`HKCU\Software\App`); names there match w
   waiting for its answer checks every 20 s, in its own conversation, that the worker still knows it: one that
   restarted under it (an update replaced it) never answers, so the call ends at once with `worker_restarted`; one
   whose worker was unpaired from this master (or paired with another) ends it with `not_paired`. Either way, what it
-  started there may still be running. A busy worker is waited for; a check it hasn't answered by the next one is let go. The worker answers no other master until
+  started there may still be running. A busy worker is waited for; a check it hasn't answered by the next one is let go. Only a worker whose hello says it keeps conversations apart is checked on: an older one ended every conversation at each hello, so its calls are simply waited for. The worker answers no other master until
   it is told to forget this one, by `mc-agent unpair` or by its master cleaning up. The worker's network port
   (47901) takes only sealed messages: the plain API and the token are not served there. `mctl scan` lists the
   workers heard on the network (announcements go to port 47902) and updates the address of a paired worker that

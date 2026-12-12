@@ -853,3 +853,93 @@ fn a_worker_that_takes_the_connection_and_never_answers_is_given_up_on_within_a_
     assert!(started.elapsed() < Duration::from_secs(60), "waited {:?}: {failure}", started.elapsed());
     let _ = std::fs::remove_dir_all(home);
 }
+
+/// A worker from before 2026-12-06 (0.2.216, still on Herbert's Linux and Windows on 2026-12-12): every hello starts
+/// the one conversation it keeps, so other conversations end, and it says nothing of keeping them apart. It answers
+/// `exec` after `answer_after`, `status` at once, and any message of an ended conversation with `stale_session`.
+/// Takes the place of `worker`, on its port and with its key, until the test ends.
+fn an_old_worker_in_place_of(worker: &mut Worker, key: [u8; 32], answer_after: Duration) {
+    worker.stop();
+    let listener = std::net::TcpListener::bind(&worker.address).expect("the worker's port is free");
+    let current = std::sync::Arc::new(std::sync::Mutex::new((String::new(), 0u64)));
+    std::thread::spawn(move || {
+        for connection in listener.incoming() {
+            let Ok(mut connection) = connection else { continue };
+            let current = current.clone();
+            std::thread::spawn(move || {
+                let mut reader = std::io::BufReader::new(connection.try_clone().unwrap());
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    if std::io::BufRead::read_line(&mut reader, &mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let message: Value = serde_json::from_slice(&link::open(&key, b"mc1 request", &body).expect("sealed by the master")).unwrap();
+                let answer = if message["hello"] == true {
+                    let session = format!("s{}", NEXT.fetch_add(1, Ordering::SeqCst));
+                    *current.lock().unwrap() = (session.clone(), 0);
+                    json!({"ok": {"session": session, "id": "old-worker", "name": "test-worker", "version": "0.2.216"}})
+                } else {
+                    let fresh = {
+                        let mut current = current.lock().unwrap();
+                        let number = message["number"].as_u64().unwrap();
+                        let fresh = message["session"] == current.0.as_str() && number > current.1;
+                        if fresh {
+                            current.1 = number;
+                        }
+                        fresh
+                    };
+                    if !fresh {
+                        json!({"error": {"code": "stale_session", "message": "start a new conversation"}})
+                    } else if message["tool"] == "exec" {
+                        std::thread::sleep(answer_after);
+                        json!({"ok": {"exit_code": 0, "stdout": "A\n"}})
+                    } else {
+                        json!({"ok": {"name": "master-control"}})
+                    }
+                };
+                let context = [b"mc1 answer ".as_slice(), &body[..link::NONCE]].concat();
+                let sealed = link::seal(&key, &context, answer.to_string().as_bytes());
+                let _ = write!(connection, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", sealed.len());
+                let _ = connection.write_all(&sealed);
+            });
+        }
+    });
+}
+
+#[test]
+fn a_call_to_an_older_worker_is_not_ended_by_another_call_beside_it() {
+    // 2026-12-12: the master 0.2.271 placed on the Mac beside 0.2.216 workers ended every long call with a false
+    // `worker_restarted` as soon as another call said hello, so every check.sh on Linux and Windows failed. An older
+    // worker never says it keeps conversations apart: the call waits for its answer as masters did then.
+    let mut worker = Worker::new();
+    let (mut master, home) = master();
+    master.watch_every(Duration::from_millis(300));
+    let machine = paired(&master, &worker);
+    let saved: Value = serde_json::from_slice(&std::fs::read(home.join("workers.json")).unwrap()).unwrap();
+    let key: [u8; 32] = link::from_hex(saved["workers"][0]["key"].as_str().unwrap()).unwrap().try_into().unwrap();
+    an_old_worker_in_place_of(&mut worker, key, Duration::from_secs(3));
+    let (sent, answered) = std::sync::mpsc::channel();
+    let mut calling = Master::open(home.clone()).unwrap();
+    calling.watch_every(Duration::from_millis(300));
+    let called = machine.clone();
+    std::thread::spawn(move || {
+        let _ = sent.send(calling.call(&called, "exec", &json!({"command": "sleep 3; echo A"})));
+    });
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(master.call(&machine, "status", &Value::Null).unwrap()["name"], "master-control");
+    }
+    let outcome = answered.recv_timeout(Duration::from_secs(15)).expect("the call ended");
+    assert_eq!(outcome.expect("the older worker's answer")["stdout"], "A\n");
+    let _ = std::fs::remove_dir_all(home);
+}
