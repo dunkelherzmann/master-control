@@ -1,0 +1,2 @@
+- [ ] 2026-12-12 (Windows, *found by check.sh* of #89): **check.sh fails on Windows whenever the PC's clipboard holds something that isn't text.** `the_clipboard_holds_what_was_set` (agent/tests/desktop_windows.rs) refuses to run and fails ("the clipboard holds something that isn't text; copy some text or clear it, then run this test again"), so a picture or files someone copied on that PC fail every check. The test should save what is on the clipboard, every format, and put it back itself.
+  - [ ] Windows
