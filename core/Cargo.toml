@@ -1,0 +1,17 @@
+[package]
+name = "mc-core"
+description = "Master Control: the event shape and the per-session event store"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+# So app/build.rs is told the version (build.rs).
+links = "mc-core"
+
+[dependencies]
+chacha20poly1305 = "0.10"
+getrandom = "0.2"
+rusqlite = { version = "0.42.0", features = ["bundled"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+# A pre-release, pinned: the only one whose curve25519-dalek has the fix for RUSTSEC-2026-0620.
+spake2 = { version = "=0.5.0-pre.0", features = ["getrandom"] }
