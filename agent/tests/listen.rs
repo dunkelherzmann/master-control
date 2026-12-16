@@ -118,7 +118,7 @@ fn a_tone_played_is_heard_with_its_time_level_and_pitch() {
     let started = test.tool("listen_start", json!({ "limit_s": 30 }));
     let id = started["listen"].as_u64().expect("a listening number");
     assert!(started["rate"].as_u64().unwrap() > 0, "{started}");
-    // Something else plays on the machine meanwhile (on Linux, as dunkelherzmann's rain videos on the workers do): a 440 Hz
+    // Something else plays on the machine meanwhile (on Linux, as my rain videos on the workers do): a 440 Hz
     // sound, as faint, to the default output. Only the test's own tone may be heard.
     let other = cfg!(target_os = "linux").then(|| Command::new("pw-play").env_remove("PIPEWIRE_PROPS").arg(sound_file(&test.home, "other.wav", 440.0, 2.0)).spawn().expect("pw-play starts"));
     std::thread::sleep(Duration::from_millis(500));

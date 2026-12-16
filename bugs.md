@@ -90,7 +90,7 @@ marked *found in testing*.
   now given up to 150 ms to arrive and sent once more before a failure is called, and the failure says that
   something else is moving it. Whether that was the cause here isn't confirmed (a person was using the mouse).
 - [x] 2026-11-11: **The app said Claude Code wasn't installed, and never looked for Codex** (all platforms;
-  reported by dunkelherzmann): Start looked for the `claude` command only on the search path, and an app opened from
+  reported by me): Start looked for the `claude` command only on the search path, and an app opened from
   the desktop has a short one without `~/.local/bin`; Codex and the Claude app weren't looked for at all. Agents
   are now found by their settings folder, their app, or their command in the folders installers use.
 - [x] 2026-11-11: **A program installed from the app could be left unusable on a Mac** (macOS; found while
@@ -167,7 +167,7 @@ marked *found in testing*.
   private runtime folder and name it in `AT_SPI_BUS_ADDRESS`, which the agent reads first, as toolkits do.
 
 
-- [x] 2026-11-19: **Agents leave helper files behind on the workers** (all; *reported by dunkelherzmann*): `exec` ran in
+- [x] 2026-11-19: **Agents leave helper files behind on the workers** (all; *reported by me*): `exec` ran in
   the user's home and relative `push`/`pull` paths started there, so every helper script, log, brief and stray
   redirect (`$null`, `C`, `nul`) a session wrote stayed in the home folder (about 45 on Windows, a dozen on Linux),
   and jobs' output was never removed (620 job folders on Linux).
@@ -395,7 +395,7 @@ marked *found in testing*.
   - [x] Windows
 - [ ] 2026-12-12 (Windows, *found by check.sh* of #89): **check.sh fails on Windows whenever the PC's clipboard holds something that isn't text.** `the_clipboard_holds_what_was_set` (agent/tests/desktop_windows.rs) refuses to run and fails ("the clipboard holds something that isn't text; copy some text or clear it, then run this test again"), so a picture or files someone copied on that PC fail every check. The test should save what is on the clipboard, every format, and put it back itself.
   - [ ] Windows
-- [ ] 2026-12-12 (Mac, *found in use*: a session couldn't drive Microsoft Teams; dunkelherzmann: "fix the Master Control accessibility issue"): **The master-control MCP server the Claude app starts had no Accessibility or Screen Recording.** The Claude app starts its MCP servers as programs responsible for themselves, so macOS asked about `mctl` itself, and its Accessibility grant was tied to the hash of a build replaced the same day (ad hoc signing); Screen Recording had never been given to it. Run from a Claude Code shell, the same `mctl` worked, borrowing the CLI's grant. Fix: on the Mac the master runs behind a launcher that never changes from build to build (`mctl-launch`, installed as `mctl`; the master is `lib/mctl`), so a grant given once stays; `place.sh` puts it in place once and says when the permissions must be given again. `status` now names the program to give them to (`permissions_for`, the one macOS holds responsible) and what to do (`permissions_advice`), and the tools' errors say the same. Tests: place-test.sh's three launcher cases (failed on the old place.sh), `the_holder_is_the_app_a_program_is_in_or_the_program_itself`.
+- [ ] 2026-12-12 (Mac, *found in use*: a session couldn't drive Microsoft Teams; "fix the Master Control accessibility issue"): **The master-control MCP server the Claude app starts had no Accessibility or Screen Recording.** The Claude app starts its MCP servers as programs responsible for themselves, so macOS asked about `mctl` itself, and its Accessibility grant was tied to the hash of a build replaced the same day (ad hoc signing); Screen Recording had never been given to it. Run from a Claude Code shell, the same `mctl` worked, borrowing the CLI's grant. Fix: on the Mac the master runs behind a launcher that never changes from build to build (`mctl-launch`, installed as `mctl`; the master is `lib/mctl`), so a grant given once stays; `place.sh` puts it in place once and says when the permissions must be given again. `status` now names the program to give them to (`permissions_for`, the one macOS holds responsible) and what to do (`permissions_advice`), and the tools' errors say the same. Tests: place-test.sh's three launcher cases (failed on the old place.sh), `the_holder_is_the_app_a_program_is_in_or_the_program_itself`.
   - [ ] Mac
 - [x] 2026-12-12 (Mac master, *found by W4's check.sh*): **with the master 0.2.271 on the Mac and the 0.2.216 workers, any second call to a worker ended a long call with a false `worker_restarted`** (the worker's pid unchanged), so every check.sh with Linux or Windows failed. The master checks on a waiting call through its conversation, but the older workers end every conversation at each hello. Now only a worker whose hello says `conversations_apart` is checked on; an older one's calls are waited for as before.
   - [x] Mac

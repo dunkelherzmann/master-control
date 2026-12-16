@@ -10,7 +10,7 @@
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>VERSION</string>
     <key>CFBundleVersion</key><string>VERSION</string>
-    <key>NSHumanReadableCopyright</key><string>my old name</string>
+    <key>NSHumanReadableCopyright</key><string>dunkelherzmann</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>

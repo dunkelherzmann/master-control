@@ -1,4 +1,4 @@
-// scripts/check.sh skips a machine marked down (`slot.py down`: dunkelherzmann's rule, reroute and don't hold work for a
+// scripts/check.sh skips a machine marked down (`slot.py down`: reroute and don't hold work for a
 // machine that stops answering), prints "<machine>: skipped (down), owed", records the owed check (`slot.py owe`) and
 // passes if the machines that answer pass. Run on a throwaway repository with stand-ins for slot.py and mc-exec.
 import { test } from "node:test";

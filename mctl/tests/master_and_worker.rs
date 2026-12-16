@@ -854,7 +854,7 @@ fn a_worker_that_takes_the_connection_and_never_answers_is_given_up_on_within_a_
     let _ = std::fs::remove_dir_all(home);
 }
 
-/// A worker from before 2026-12-06 (0.2.216, still on dunkelherzmann's Linux and Windows on 2026-12-12): every hello starts
+/// A worker from before 2026-12-06 (0.2.216, still on my Linux and Windows on 2026-12-12): every hello starts
 /// the one conversation it keeps, so other conversations end, and it says nothing of keeping them apart. It answers
 /// `exec` after `answer_after`, `status` at once, and any message of an ended conversation with `stale_session`.
 /// Takes the place of `worker`, on its port and with its key, until the test ends.

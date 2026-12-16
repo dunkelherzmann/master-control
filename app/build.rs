@@ -10,7 +10,7 @@ fn main() {
         resource.set("ProductName", "Master Control");
         resource.set("FileDescription", "Master Control");
         resource.set("CompanyName", "dunkelherzmann");
-        resource.set("LegalCopyright", "Copyright (c) 2026 my old name");
+        resource.set("LegalCopyright", "Copyright (c) 2026 dunkelherzmann");
         resource.set("ProductVersion", &version);
         resource.set("FileVersion", &version);
         resource.set_version_info(winresource::VersionInfo::FILEVERSION, packed);

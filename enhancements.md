@@ -50,7 +50,7 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
   just work. Spec §6.
   - [x] Linux: installed as a service; `elevated` commands run as root through sudo (2026-11-11)
   - [x] Windows: installed as a task with highest privileges (2026-11-11)
-  - [x] macOS: a sudo rule dunkelherzmann installed himself (`/etc/sudoers.d/master-control`, 2026-11-11); an `elevated`
+  - [x] macOS: a sudo rule I installed myself (`/etc/sudoers.d/master-control`, 2026-11-11); an `elevated`
     command through the master answered as root
 - [x] 2026-11-11: **Windows equivalents of the Linux-only observation** (Windows), worked out with craft-and-rea from
   the Linux tracer, Fibratus and the Windows machine's event layouts: command lines, memory events, results and
@@ -59,7 +59,7 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
   one machine the AI agent runs on and is signed in to (this Mac); each worker finds its way to the master over the
   local network and makes itself available to it. Claude, Codex or Antigravity is run and signed in on the master
   only, and its agents still work on the workers as they do now, with fewer hoops. Before the controller is built.
-  Paired by a code (his choice, 2026-11-11). Pairing, sealed calls, scan and the master's MCP server are built and
+  Paired by a code (my choice, 2026-11-11). Pairing, sealed calls, scan and the master's MCP server are built and
   tested on all three (2026-11-11). Workers are installed and paired on Linux and Windows, and Claude Code on the
   Mac is connected to the master (2026-11-11).
   - [x] Linux: worker installed, paired
@@ -97,7 +97,7 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
     needs nothing from the OS.
   - [x] The engine: Start, Pair and Cleanup for both roles as commands, pairing with the master's code
     (2026-11-11; tested on all three, installed on the Mac, Linux and Windows)
-  - [x] The shared window, drawn by the program itself (his choice, 2026-11-11): built for Linux, Windows and
+  - [x] The shared window, drawn by the program itself (my choice, 2026-11-11): built for Linux, Windows and
     macOS, with the icon (2026-11-11)
   - [x] macOS: `dist/Master Control.app` (`macos/scripts/build.sh`), in `/Applications`
   - [x] Windows: one `.exe` that asks for elevation, on the desktop
@@ -179,7 +179,7 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
   first screen has a Status panel: the master and the agents it is set up for, each worker and whether it
   answers, this machine's own worker, and the master's latest calls (machine, tool, result, time) as they
   happen. Pictures: `design/screens/choose.png`, `master.png`.
-- [x] 2026-11-11: **The status says this machine is the master** (all platforms; his correction): running a
+- [x] 2026-11-11: **The status says this machine is the master** (all platforms; my correction): running a
   machine as master lets agents use it to the full extent a worker would allow, so saying it isn't a worker is
   redundant. The line reads "This machine is the master, for …"; the worker role is named only where it is
   the one in use.
@@ -192,8 +192,8 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
   nothing private in it and text that reads as written by a person. Done: machine names, LAN addresses and the
   pictures of real desktops are out of the tracked files (the check and install scripts read the machines' ssh
   names from an untracked `scripts/hosts.env`); `README.md`, the MIT `LICENSE` and `NOTICES` are new; the guide,
-  the spec and the pending list lost their long dashes. The public history starts fresh at 0.2 (his choice): the
-  earlier commits held pictures of real desktops and stay on his Mac.
+  the spec and the pending list lost their long dashes. The public history starts fresh at 0.2 (my choice): the
+  earlier commits held pictures of real desktops and stay on my Mac.
 
 - [x] 2026-11-12: **Plain wording in the explanatory docs** (all platforms): a pass with the humanizer skill over
   `README.md`, `AGENT-GUIDE.md` and `specs.md`. In #1: one long dash in the spec's macOS observation row became a
@@ -304,7 +304,7 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
   - [ ] Windows
 
 - [x] 2026-11-28 (Mac, Linux, Windows): **Hear the machines.** Let the master "hear" sounds coming from the master
-  and the workers when needed, so an agent can check a bell, an alert or any app's sound. His idea: create or
+  and the workers when needed, so an agent can check a bell, an alert or any app's sound. Create or
   temporarily plug in a virtual sound card that routes audio to the master doing the listening; it doesn't have to
   be done that way. First use: Herb's Terminal's bell (feature test B6), which its suite can't check today.
   Proposed, to decide when it is built: capture what the machine plays without a driver where the system offers it
@@ -318,17 +318,17 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
   - [x] Linux: PipeWire's monitor of the default output
   - [x] Windows: WASAPI loopback
 
-- [x] 2026-11-28 (Mac, Linux, Windows): **A password vault for sudo** (his request, to be evaluated by the Sage
-  first): a vault where he enters the sudo password of each machine, master and workers, which Master Control uses
-  without the coding agent ever knowing them. He adds that Master Control is meant to have passwordless sudo or admin
+- [x] 2026-11-28 (Mac, Linux, Windows): **A password vault for sudo** (my request, to be evaluated by the Sage
+  first): a vault where I enter the sudo password of each machine, master and workers, which Master Control uses
+  without the coding agent ever knowing them. Master Control is meant to have passwordless sudo or admin
   rights so it needs no passwords at all: "Master" Control gives the coding agent unrestricted access to every host.
   **The Sage's evaluation (2026-11-28): not recommended as a vault.** Unrestricted access is already in place without
   passwords: `sudo -n` works on the Mac (`/etc/sudoers.d/master-control`) and on Linux (`NOPASSWD: ALL`), and the
   Windows worker runs elevated (High Mandatory Level), so `exec` with `elevated` needs no password anywhere. A vault
   would keep root passwords on disk for no gain there, and an agent may not type a real password through it unless
-  he approves each use where it is stored. The gap that remains is the system's own password dialogs, which sudo
+  I approve each use where it is stored. The gap that remains is the system's own password dialogs, which sudo
   doesn't cover: polkit on Linux (no rule in `/etc/polkit-1/rules.d`, so pkexec and GNOME Settings still ask) and
-  macOS's authorization dialogs. Proposed instead, waiting for his yes:
+  macOS's authorization dialogs. Proposed instead, awaiting my approval:
   - [x] Linux: Start installs a polkit rule that lets this user do every admin action without asking, beside the
     sudo rule, and Cleanup removes it; `status` says whether both are in place (approved 2026-11-28, #42)
   - [x] macOS: Start checks the sudo rule and says how to add it when it's missing (it was put in by hand); the
@@ -337,12 +337,12 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
   - [x] Windows: nothing to add (the elevated worker starts programs elevated, so no UAC prompt appears); `status`
     says so (#42; installed 0.2.95 on all three, 2026-11-28: Linux pkcheck went from auth_admin to yes)
 
-- [ ] 2026-11-28 (Mac, Linux, Windows): **Decision for dunkelherzmann: the name.** "Master Control" is tentative. From `pending.md`, open decisions.
+- [ ] 2026-11-28 (Mac, Linux, Windows): **Open decision on the name.** "Master Control" is tentative. From `pending.md`, open decisions.
   - [ ] Mac
   - [ ] Linux
   - [ ] Windows
 
-- [ ] 2026-11-28 (Mac, Linux, Windows): **Decision for dunkelherzmann: agentless back ends.** Should VM control through the hypervisor and physical machines through a KVM-over-IP device be in the first version, or come after the four agents work? From `pending.md`, open decisions.
+- [ ] 2026-11-28 (Mac, Linux, Windows): **Open decision on agentless back ends.** Should VM control through the hypervisor and physical machines through a KVM-over-IP device be in the first version, or come after the four agents work? From `pending.md`, open decisions.
   - [ ] Mac
   - [ ] Linux
   - [ ] Windows
@@ -518,17 +518,17 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
 - [ ] 2026-11-28 (Mac): **Reference study: Instruments.** The full list of instruments, what each records, and what `xctrace` may attach to. Needs Xcode on the Mac (only the Command Line Tools are installed). From `pending.md`.
   - [ ] Mac
 
-- [ ] 2026-11-28 (Mac, Linux, Windows): **Suggestion, awaiting his yes: make chosen calls fail on purpose during a test.** A full disk, a refused connection, a denied permission, as strace does, to check how the app copes. From `pending.md`.
+- [ ] 2026-11-28 (Mac, Linux, Windows): **Suggestion, awaiting my approval: make chosen calls fail on purpose during a test.** A full disk, a refused connection, a denied permission, as strace does, to check how the app copes. From `pending.md`.
   - [ ] Mac
   - [ ] Linux
   - [ ] Windows
 
-- [ ] 2026-11-28 (Mac, Linux, Windows): **Suggestion, awaiting his yes: pause the target at a chosen call.** Let the agent change its arguments or result, as API Monitor does. From `pending.md`.
+- [ ] 2026-11-28 (Mac, Linux, Windows): **Suggestion, awaiting my approval: pause the target at a chosen call.** Let the agent change its arguments or result, as API Monitor does. From `pending.md`.
   - [ ] Mac
   - [ ] Linux
   - [ ] Windows
 
-- [ ] 2026-11-28 (Linux): **Suggestion, awaiting his yes: faster Linux screenshots.** GNOME Shell spends about 0.57 s of each one writing a PNG for our extension (measured 2026-11-20). Handing over raw pixels would need a changed extension, which loads at sign-in. From `pending.md`.
+- [ ] 2026-11-28 (Linux): **Suggestion, awaiting my approval: faster Linux screenshots.** GNOME Shell spends about 0.57 s of each one writing a PNG for our extension (measured 2026-11-20). Handing over raw pixels would need a changed extension, which loads at sign-in. From `pending.md`.
   - [ ] Linux
 
 - [ ] 2026-11-28 (Windows): **About entries on Linux and Windows.** An About entry in a window menu on Linux and Windows (there it is the "About" link in the header); a licence line in the About screen (the `LICENSE` file is there since 0.2). From `pending.md`, versioning and About.
@@ -549,7 +549,7 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
   - [ ] Linux
   - [ ] Windows
 
-- [x] 2026-11-28 (Mac, Linux, Windows): **One set of trackers for every platform.** His request: SPECIFICATION.md as the spec, no pending.md; open port items moved into the trackers. In #52.
+- [x] 2026-11-28 (Mac, Linux, Windows): **One set of trackers for every platform.** Use SPECIFICATION.md as the spec, no pending.md; open port items moved into the trackers. In #52.
   - [x] Mac
   - [x] Linux
   - [x] Windows
@@ -574,17 +574,17 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
 - [ ] 2026-12-01 (Windows): **An icon for the Windows program's file** (*found in testing*). It needs a simpler drawing at 16, 24 and 32 px (`design/icon-small.svg`), drafted and approved before it ships: the full icon shrunk is a smear there (Designer, 2026-12-01).
   - [ ] Windows
 
-- [ ] 2026-12-03 (Mac, Linux, Windows): **Translate the app with a language file: export the English one, translate its entries 1:1, import it back.** His words: "For all apps, add the ability to export the english language file and change 1:1 the text entries to the desired language so that any person or AI agent can translate the app to any other language and then import that language file into the app". Every text the app shows moves into one English language file, one entry per text (a fixed key and its English words); Settings gets Export English Language File… and Import Language File…, and an imported file joins the language list (an entry it leaves out shows in English). The file format, the checks on import and the commands are the ones planned for Herb's Download Manager (its `enhancements.md`, same date), so every app takes the same file. Master Control's window and `mctl`'s messages; its MCP tools' names and replies stay English, since agents read them.
+- [ ] 2026-12-03 (Mac, Linux, Windows): **Translate the app with a language file: export the English one, translate its entries 1:1, import it back.** "For all apps, add the ability to export the english language file and change 1:1 the text entries to the desired language so that any person or AI agent can translate the app to any other language and then import that language file into the app". Every text the app shows moves into one English language file, one entry per text (a fixed key and its English words); Settings gets Export English Language File… and Import Language File…, and an imported file joins the language list (an entry it leaves out shows in English). The file format, the checks on import and the commands are the ones planned for Herb's Download Manager (its `enhancements.md`, same date), so every app takes the same file. Master Control's window and `mctl`'s messages; its MCP tools' names and replies stay English, since agents read them.
   - [ ] Mac
   - [ ] Linux
   - [ ] Windows
 
-- [x] 2026-12-06 (Mac): **check.sh skips a machine marked down and records the owed check.** dunkelherzmann's rule, relayed by the Commander: when a machine stops answering, reroute and don't hold work for it. A machine marked down (0 in the agent queue's `crew-slots.json`, read by `slot.py down`) isn't run; its line reads "windows: skipped (down), owed", `slot.py owe` adds the commit to the queue's `owed-checks.md`, and the run passes if the machines that ran pass. `scripts/check-down-test.mjs` covers both machines up, Windows down, Windows down with Linux failing, and both down. #72
+- [x] 2026-12-06 (Mac): **check.sh skips a machine marked down and records the owed check.** When a machine stops answering, reroute and don't hold work for it. A machine marked down (0 in the agent queue's `crew-slots.json`, read by `slot.py down`) isn't run; its line reads "windows: skipped (down), owed", `slot.py owe` adds the commit to the queue's `owed-checks.md`, and the run passes if the machines that ran pass. `scripts/check-down-test.mjs` covers both machines up, Windows down, Windows down with Linux failing, and both down. #72
   - [x] Mac
 
-- [x] 2026-12-07: **README in the style of the other apps' pages.** dunkelherzmann: "adopt how they styled their pelican-down / README.md and adapt it to our repos so they show in a similar style". A centred header with the icon, badges, a release button, the window picture, a four-part feature table, a Status box and the Herb's apps table; the facts stay this repo's own. (#82)
-- [x] 2026-12-07: **A link back to all of Herb's apps instead of the apps table.** dunkelherzmann: "add a "go back to homepage" or similar link instead of linking to all other apps in each repo and use the repo cards in my main page's readme instead". The README links to github.com/dunkelherzmann, where the table now lives. (#83)
-- [ ] 2026-12-12: **`stack` and `dump` tools, built on each system's own dump calls.** dunkelherzmann: "stack and dump tools in Master Control, built on each system's own dump calls." From the x64dbg study (item 2): no debugger, the system's own calls. `stack` prints every thread's stack of a process; `dump` writes a dump to pull. Windows: a minidump (`MiniDumpWriteDump`, Error Reporting's LocalDumps for a crash). Linux: a core, or `gdb -batch`. Mac: `sample`. Limits to design for: the Mac refuses hardened and system apps with SIP on; Linux `ptrace_scope`, Flatpak without `--devel`; the prototype's machine-wide LocalDumps key needed admin (`observer.py:921-926`), the user's key is untested. Bounds: only a process the run started, never elevated, a size and time limit. Closes the open lines above on `stack`/`dump` not built and the Windows crash with no backtrace.
+- [x] 2026-12-07: **README in the style of the other apps' pages.** "adopt how they styled their pelican-down / README.md and adapt it to our repos so they show in a similar style". A centred header with the icon, badges, a release button, the window picture, a four-part feature table, a Status box and the Herb's apps table; the facts stay this repo's own. (#82)
+- [x] 2026-12-07: **A link back to all of Herb's apps instead of the apps table.** "add a "go back to homepage" or similar link instead of linking to all other apps in each repo and use the repo cards in my main page's readme instead". The README links to github.com/dunkelherzmann, where the table now lives. (#83)
+- [ ] 2026-12-12: **`stack` and `dump` tools, built on each system's own dump calls.** "stack and dump tools in Master Control, built on each system's own dump calls." From the x64dbg study (item 2): no debugger, the system's own calls. `stack` prints every thread's stack of a process; `dump` writes a dump to pull. Windows: a minidump (`MiniDumpWriteDump`, Error Reporting's LocalDumps for a crash). Linux: a core, or `gdb -batch`. Mac: `sample`. Limits to design for: the Mac refuses hardened and system apps with SIP on; Linux `ptrace_scope`, Flatpak without `--devel`; the prototype's machine-wide LocalDumps key needed admin (`observer.py:921-926`), the user's key is untested. Bounds: only a process the run started, never elevated, a size and time limit. Closes the open lines above on `stack`/`dump` not built and the Windows crash with no backtrace.
   - [ ] Mac
   - [ ] Linux
   - [ ] Windows

@@ -264,7 +264,7 @@ Written in Rust. The window draws itself with the Noto Sans font (SIL OFL 1.1); 
 licence, is listed in [NOTICES](NOTICES).
 
 MIT licence: use it, change it, share it, for personal or commercial work; keep the copyright and licence notice
-with any copy. See [LICENSE](LICENSE). Copyright © 2026 my old name, developed with AI coding assistance.
+with any copy. See [LICENSE](LICENSE). Copyright © 2026 dunkelherzmann, developed with AI coding assistance.
 By dunkelherzmann (github.com/dunkelherzmann).
 
 <p align="center">

@@ -18,7 +18,7 @@
 # failed one is also copied to .build/check/failed/<machine>-<YYYYMMDD-HHMMSS>-<commit>.log (the newest ten a machine),
 # and its failure line names that copy.
 #
-# Each machine's run takes that machine's slot first (`slot.py run mac|linux|windows`, in dunkelherzmann's setup): one heavy
+# Each machine's run takes that machine's slot first (`slot.py run mac|linux|windows`, in my setup): one heavy
 # run at a time per machine, first come first served, so a check waits for another session's check or mutation run
 # there instead of running beside it (two Windows checks failed beside a mutation run, 2026-12-06). It runs this script
 # again for its machine (`check.sh --phase MACHINE`, with DIR and TAR in the environment) inside the slot. Security
@@ -89,7 +89,7 @@ MACHINES="${*:-mac linux windows}"
 for m in $MACHINES; do
     case "$m" in mac | linux | windows) ;; *) echo "check.sh: unknown machine $m (mac, linux, windows)" >&2; exit 2 ;; esac
 done
-# A machine marked down (`slot.py down`, from the agent queue's crew-slots.json: dunkelherzmann's rule, when a machine stops
+# A machine marked down (`slot.py down`, from the agent queue's crew-slots.json: when a machine stops
 # answering, reroute and don't hold work for it) isn't run: its line reads "<machine>: skipped (down), owed", and
 # `slot.py owe` adds this commit to the queue's owed-checks.md, to run once it answers. Without slot.py all run.
 DOWN=""

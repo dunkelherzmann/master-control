@@ -1,6 +1,6 @@
 # Working in Master Control
 
-dunkelherzmann's rules are in the `owner-preferences` skill; this file holds what is particular to this project.
+My rules are in the `owner-preferences` skill; this file holds what is particular to this project.
 The spec is `SPECIFICATION.md`; `bugs.md` and `enhancements.md` are the trackers, at the root (open decisions, probes and build steps are entries there);
 the reference study is in `.investigation/` (untracked). The repo is public on GitHub
 (`dunkelherzmann/master-control`, since 2026-11-12): nothing private goes into tracked files (no machine names,
@@ -18,7 +18,7 @@ on Linux, Windows and macOS. Rust core; it productises the `master-control` skil
   two tool lists `agent/tests/api.rs` pins.
 - **Layout:** Cargo workspace: `core/` (event store), `agent/` (the `mc-agent` program), `mctl/` (the master),
   `app/` (the `master-control` window, self-drawn until its egui rewrite in `enhancements.md`; icon `design/icon.svg`).
-- **Master and workers** (his design): the master (`mctl`, the Mac) has full control of itself and its workers;
+- **Master and workers** (my design): the master (`mctl`, the Mac) has full control of itself and its workers;
   a worker (`mc-agent start`, then `mc-agent pair CODE` with the code `mctl pair` shows) is controlled by its
   master only; `cleanup` on either removes everything. The app is one window over these: Master or Worker, then
   Start / Pair / Cleanup.
@@ -48,7 +48,7 @@ on Linux, Windows and macOS. Rust core; it productises the `master-control` skil
   the new one is confirmed; `--back` undoes an install, `--drill` proves the way back.
 - **Installed copies:** `/Applications` on the Mac, the desktop on Linux and Windows. Workers: Linux (service
   `master-control`) and Windows (task "Master Control"), both paired; the Windows firewall rule covers public
-  networks too (his choice).
+  networks too (my choice).
 - **The master** is `~/.local/opt/master-control/mctl` (`machines`, `call MACHINE TOOL JSON`, `mcp`) and is Claude
   Code's `master-control` MCP server on the Mac. It is the launcher (`mctl/src/bin/mctl-launch.rs`) that holds
   Accessibility and Screen Recording; the master itself is `lib/mctl` beside it. Install with `scripts/place.sh mac`,
@@ -64,7 +64,7 @@ on Linux, Windows and macOS. Rust core; it productises the `master-control` skil
   and read `gh pr list --state all`, then change only what is still out of date.
 
 - **Mac tests must not really act.** Tools run from a Claude session inherit Claude's Screen Recording and
-  Accessibility permissions, so an input tool would move his mouse: Mac tests call input or screenshot tools
+  Accessibility permissions, so an input tool would move my mouse: Mac tests call input or screenshot tools
   only when the permission is missing. `MC_NO_ACTIVATE` did not stop the app's window becoming active.
 - **Trying a launchd agent on the Mac** without raising the firewall prompt: set its listen address to loopback
   with `launchctl setenv` before bootstrap and `unsetenv` after; check `socketfilterfw --getglobalstate` first.
@@ -101,7 +101,7 @@ on Linux, Windows and macOS. Rust core; it productises the `master-control` skil
 - **macOS crash reports** (`~/Library/Logs/DiagnosticReports/NAME-date.ips`) arrive about two seconds after a
   crash, but a program that crashes repeatedly gets one only for its first crash for a good while, whatever is
   cleared. A copy under a new name is reported at once, so the crash test makes one each run and removes exactly
-  the reports and notes it caused (his go-ahead, 2026-11-11).
+  the reports and notes it caused (my go-ahead, 2026-11-11).
 - **`mctl call` is one process per call,** so the master's own tools keep no last picture between calls: give
   desktop positions, not window-relative ones.
 - **Test GUI input against a real toolkit app as well as a raw fixture window:** a raw X11 window accepted a
