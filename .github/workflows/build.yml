@@ -83,6 +83,9 @@ jobs:
           echo settings > "$MC_HOME/data"
           cp /usr/bin/true "$exe"
           if [ "$(uname)" = Darwin ]; then
+            info="Master Control.app/Contents/Info.plist"
+            plutil -create xml1 "$info"
+            plutil -insert CFBundleIdentifier -string org.mastercontrol.app "$info"
             ditto -c -k --keepParent 'Master Control.app' "$asset"
           else
             cp "$GITHUB_WORKSPACE/design/icon.svg" .
@@ -95,6 +98,15 @@ jobs:
           grep -i checksum log
           grep old "$target"
           mv good "$asset"
+          if [ "$(uname)" = Darwin ]; then
+            installed="$HOME/Applications/$info"
+            cp "$info" "$installed"
+            plutil -replace CFBundleIdentifier -string org.example.other "$installed"
+            if sh "$scratch/install" >log 2>&1; then exit 1; fi
+            grep 'unrelated' log
+            grep old "$target"
+            cp "$info" "$installed"
+          fi
           sh < "$scratch/install"
           cmp "$exe" "$target"
           sh "$scratch/install" --version 1.2.3
