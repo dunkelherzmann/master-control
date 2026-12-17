@@ -401,3 +401,5 @@ marked *found in testing*.
   - [x] Mac
 - [x] 2026-12-13 (Mac, *found while making `origin` the local trunk*): **`scripts/release.sh --publish` would push the release tag to the local trunk, not to GitHub**, so `gh release create --verify-tag` would find no tag there. It now pushes to the remote `github`. Checked with throwaway remotes: the old script left the tag on the trunk only, the new one puts it on GitHub.
   - [x] Mac
+- [ ] 2026-12-18 (Linux, *found in installer review*): **When `~/.local/bin` is a symbolic link, an upgrade can leave the old window running.** The installer compares the path in `/proc` with the link name. Resolve the directory before comparing paths and test that the app reopens.
+  - [ ] Linux
