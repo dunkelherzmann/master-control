@@ -51,8 +51,7 @@ mc-exec "$LINUX_HOST" --timeout 1800 "set -e; rm -rf /tmp/$DIR; mkdir /tmp/$DIR;
     cd /; rm -rf /tmp/$DIR" >"$WORK/linux.log" || { cat "$WORK/linux.log" >&2; exit 1; }
 mc-exec "$LINUX_HOST" --get "$LHOME/.cache/mc-check-target/x86_64-unknown-linux-musl/release/master-control" "$WORK/master-control"
 chmod +x "$WORK/master-control"
-cp design/icon.svg "$WORK/"
-tar -C "$WORK" -czf "$OUT/Master-Control-$VERSION-linux-x86_64.tar.gz" master-control icon.svg
+tar -C "$WORK" -czf "$OUT/Master-Control-$VERSION-linux-x86_64.tar.gz" master-control
 
 # Windows.
 WTEMP="$(mc-exec "$WINDOWS_HOST" 'echo %TEMP%' | tr -d '\r\n')" WLOCAL="$(mc-exec "$WINDOWS_HOST" 'echo %LOCALAPPDATA%' | tr -d '\r\n')"
