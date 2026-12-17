@@ -76,8 +76,11 @@ jobs:
           cd "$repo/latest/download"
           mkdir -p "$(dirname "$exe")" "$(dirname "$target")"
           echo old > "$target"
-          echo settings > "$target.data"
-          cp /bin/true "$exe"
+          export MC_HOME="$HOME/.local/share/master-control"
+          if [ "$(uname)" = Darwin ]; then export MC_HOME="$HOME/Library/Application Support/Master Control"; fi
+          mkdir -p "$MC_HOME"
+          echo settings > "$MC_HOME/data"
+          cp /usr/bin/true "$exe"
           if [ "$(uname)" = Darwin ]; then
             ditto -c -k --keepParent 'Master Control.app' "$asset"
           else
@@ -94,7 +97,7 @@ jobs:
           sh < "$scratch/install"
           cmp "$exe" "$target"
           sh "$scratch/install" --version 1.2.3
-          grep settings "$target.data"
+          grep settings "$MC_HOME/data"
           if [ "$(uname)" = Linux ]; then
             test -s "$HOME/.local/share/applications/master-control.desktop"
             cmp icon.svg "$HOME/.local/share/icons/hicolor/scalable/apps/master-control.svg"
