@@ -48,3 +48,87 @@ jobs:
       - run: python3 scripts/guard-bash.py --test
       - if: runner.os == 'macOS'
         run: python3 scripts/notices.py --check && scripts/place-test.sh
+      - name: Test the Unix installer with a local release
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          export HOME="$scratch/home"
+          repo="$scratch/releases"
+          mkdir -p "$HOME/Applications" "$repo/latest/download" "$repo/download"
+          ln -s "$repo/latest/download" "$repo/download/v1.2.3"
+          if [ "$(uname)" = Darwin ]; then
+            script=macos/install-macos.sh
+            exe="Master Control.app/Contents/MacOS/master-control"
+            target="$HOME/Applications/$exe"
+            asset=Master-Control-1.2.3-macOS.zip
+          else
+            script=linux/install-linux.sh
+            exe=master-control
+            target="$HOME/.local/bin/master-control"
+            asset=Master-Control-1.2.3-linux-x86_64.tar.gz
+          fi
+          sed -e "s|https://github.com/dunkelherzmann/master-control/releases|file://$repo|"               -e 's|^    system=/Applications$|    system=$HOME/Applications|' "$script" > "$scratch/install"
+          grep -Fq "file://$repo" "$scratch/install"
+          if [ "$(uname)" = Darwin ]; then grep -Fq 'system=$HOME/Applications' "$scratch/install"; fi
+          cd "$repo/latest/download"
+          mkdir -p "$(dirname "$exe")" "$(dirname "$target")"
+          echo old > "$target"
+          echo settings > "$target.data"
+          cp /bin/true "$exe"
+          if [ "$(uname)" = Darwin ]; then
+            ditto -c -k --keepParent 'Master Control.app' "$asset"
+          else
+            cp "$GITHUB_WORKSPACE/design/icon.svg" .
+            tar czf "$asset" master-control icon.svg
+          fi
+          shasum -a 256 "$asset" > SHA256SUMS.txt
+          cp "$asset" good
+          echo bad >> "$asset"
+          if sh "$scratch/install" >log 2>&1; then exit 1; fi
+          grep -i checksum log
+          grep old "$target"
+          mv good "$asset"
+          sh < "$scratch/install"
+          cmp "$exe" "$target"
+          sh "$scratch/install" --version 1.2.3
+          grep settings "$target.data"
+          if [ "$(uname)" = Linux ]; then
+            test -s "$HOME/.local/share/applications/master-control.desktop"
+            cmp icon.svg "$HOME/.local/share/icons/hicolor/scalable/apps/master-control.svg"
+          fi
+      - name: Test the Windows installer with a local release
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = New-Item -Type Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid()))
+          try {
+            $base = ([uri]$dir.FullName).AbsoluteUri
+            $code = (Get-Content windows/install-windows.ps1 -Raw).Replace('https://github.com/dunkelherzmann/master-control/releases',$base)
+            $code = $code.Replace('$env:ProgramFiles','$dir.FullName').Replace('$admin = Test-Administrator','$admin = $true')
+            if (!$code.Contains($base) -or $code.Contains('ProgramFiles') -or !$code.Contains('$admin = $true')) { throw 'Fixture paths' }
+            $app = New-Item -Type Directory "$dir/Master Control"
+            $target = "$app/Master Control.exe"
+            'old' | Set-Content $target
+            'settings' | Set-Content "$app/data"
+            Copy-Item "$env:SystemRoot/System32/where.exe" "$dir/Master Control.exe"
+            $name = 'Master-Control-1.2.3-windows-x86_64.zip'
+            $latest = New-Item -Type Directory "$dir/latest/download" -Force
+            Compress-Archive "$dir/Master Control.exe" "$latest/$name"
+            $hash = (Get-FileHash "$latest/$name").Hash
+            "$hash  $name" | Set-Content "$latest/SHA256SUMS.txt" -Encoding ASCII
+            Copy-Item $latest.FullName "$dir/download/v1.2.3" -Recurse -Force
+            'bad' | Add-Content "$latest/$name"
+            try { Invoke-Expression $code; throw 'Accepted corruption' }
+            catch { if ($_ -notmatch 'checksum') { throw }; Write-Host $_ }
+            if ((Get-Content $target) -ne 'old') { throw 'Lost old app' }
+            Copy-Item "$dir/download/v1.2.3/$name" "$latest/$name" -Force
+            Invoke-Expression $code
+            & ([scriptblock]::Create($code)) -Version 1.2.3
+            if ((Get-FileHash $target).Hash -ne (Get-FileHash "$dir/Master Control.exe").Hash -or
+                (Get-Content "$app/data") -ne 'settings') { throw 'Upgrade failed' }
+            Write-Host 'Upgrade preserved data'
+          } finally { Remove-Item $dir.FullName -Recurse -Force }
