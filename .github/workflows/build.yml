@@ -86,7 +86,7 @@ jobs:
             ditto -c -k --keepParent 'Master Control.app' "$asset"
           else
             cp "$GITHUB_WORKSPACE/design/icon.svg" .
-            tar czf "$asset" master-control icon.svg
+            tar czf "$asset" master-control
           fi
           shasum -a 256 "$asset" > SHA256SUMS.txt
           cp "$asset" good
@@ -113,7 +113,7 @@ jobs:
             "$target" < <(echo 'sleep 15') &
             gui=$!
             printf '%s\n' '#!/bin/sh' 'echo reopened > "$HOME/log"' > master-control
-            tar czf "$asset" master-control icon.svg
+            tar czf "$asset" master-control
             shasum -a 256 "$asset" > SHA256SUMS.txt
             dash < "$scratch/install"
             sleep 1
