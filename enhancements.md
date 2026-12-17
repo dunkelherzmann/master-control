@@ -590,3 +590,8 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
   - [ ] Windows
 - [x] 2026-12-16 (Windows): **Platform folders.** Put the Windows build alongside the existing Linux and Mac folders and share it between release and installation.
 - [x] 2026-12-17: **Write in my voice.** Use first person in trackers and other text I write. Use `dunkelherzmann` for my license credit and design reviews.
+
+- [ ] 2026-12-17 **Update itself from GitHub.** "make immich2 capable of checking for updates on my github profile and to update itself using the latest newest release available on my github", then "in fact, this request applies to all of our apps". Immich² first, then this app, with the wording and steps of Herb's Download Manager's Check for Updates.
+  - [ ] Mac
+  - [ ] Linux
+  - [ ] Windows
