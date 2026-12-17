@@ -118,6 +118,39 @@ The agent gets these as an MCP server, a command line (`mctl call`) and an HTTP 
   which starts working after the next sign-in.
 - Windows: an administrator account for observation.
 
+## Install
+
+**Windows** (PowerShell)
+
+```powershell
+irm https://github.com/dunkelherzmann/master-control/releases/latest/download/install-windows.ps1 | iex
+```
+
+**macOS** (Terminal)
+
+```sh
+curl -fsSL https://github.com/dunkelherzmann/master-control/releases/latest/download/install-macos.sh | sh
+```
+
+**Linux** (x86-64)
+
+```sh
+curl -fsSL https://github.com/dunkelherzmann/master-control/releases/latest/download/install-linux.sh | sh
+```
+
+These commands run a script from the latest release. You can also download the script below and inspect it
+first. For a particular release, pass `-Version 1.2.3` to the saved PowerShell script or `--version 1.2.3`
+to the shell script, replacing the number with the release you want.
+
+The script checks the package against the release's SHA256SUMS.txt before replacing the app. It reopens
+a running copy and keeps your settings and pairings. Open Master Control and choose **Start** to set up
+or update the master or worker on this computer.
+
+- Windows asks for administrator rights to install in `Program Files\Master Control`. Smart App Control
+  must allow the unsigned app.
+- macOS uses Applications or your own Applications folder if you lack write access.
+- Linux installs `~/.local/bin/master-control` and adds it to the applications menu.
+
 ## Downloads
 
 Prebuilt files are on the [Releases](https://github.com/dunkelherzmann/master-control/releases/latest) page, with

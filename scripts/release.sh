@@ -78,7 +78,7 @@ says "$WORK/out/Master Control.exe"
 python3 -c 'import sys; v = ("ProductVersion\0\0" + sys.argv[1] + "\0").encode("utf-16-le"); d = open(sys.argv[2], "rb").read(); sys.exit(v not in d and v.replace(b"n\0\0\0\0\0", b"n\0\0\0") not in d)' \
     "$VERSION" "$WORK/out/Master Control.exe" || { echo "the Windows program's details don't say $VERSION" >&2; exit 1; }
 
-cp LICENSE NOTICES "$OUT/"
+cp windows/install-windows.ps1 macos/install-macos.sh linux/install-linux.sh LICENSE NOTICES "$OUT/"
 (cd "$OUT" && shasum -a 256 ./* | sed 's| \./| |' >SHA256SUMS.txt)
 ls -l "$OUT"
 if [ "${1:-}" = "--try" ]; then

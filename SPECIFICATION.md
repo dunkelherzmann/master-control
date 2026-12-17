@@ -371,6 +371,13 @@ Windows a guard can be a registry key (`HKCU\Software\App`); names there match w
 
 ## 6. Install and platforms
 
+Each release includes install-windows.ps1, install-macos.sh and install-linux.sh alongside the packages.
+The commands in the README install the latest release. A saved script also accepts a version. The script
+checks the package against that release's SHA256SUMS.txt before closing and replacing the installed app,
+then reopens it if it was running. Pairings, settings and running services stay in place. Start handles
+the separate master and worker copies as before.
+
+
 The agent, helper and controller are written in Rust. Installing gives Master Control admin rights once, so nothing it does later needs a password or an elevation
 prompt. `mc-agent start` copies the program into place and starts it as a worker with the desktop session:
 on Linux a systemd user service, with admin rights through sudo: the install first puts on the system what the
