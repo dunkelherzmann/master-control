@@ -56,6 +56,7 @@ jobs:
           scratch=$(mktemp -d)
           trap 'rm -rf "$scratch"' EXIT
           export HOME="$scratch/home"
+          unset XDG_DATA_HOME
           repo="$scratch/releases"
           mkdir -p "$HOME/Applications" "$repo/latest/download" "$repo/download"
           ln -s "$repo/latest/download" "$repo/download/v1.2.3"
@@ -101,6 +102,28 @@ jobs:
           if [ "$(uname)" = Linux ]; then
             test -s "$HOME/.local/share/applications/master-control.desktop"
             cmp icon.svg "$HOME/.local/share/icons/hicolor/scalable/apps/master-control.svg"
+            export XDG_DATA_HOME="$HOME/custom share"
+            mkdir -p "$XDG_DATA_HOME/applications"
+            launcher="$XDG_DATA_HOME/applications/master-control.desktop"
+            ln -s "$MC_HOME/data" "$launcher"
+            # One executable serves both the GUI (no arguments) and command-line roles.
+            cp /usr/bin/perl "$target"
+            "$target" -e 'sleep 15' &
+            cli=$!
+            "$target" < <(echo 'sleep 15') &
+            gui=$!
+            printf '%s\n' '#!/bin/sh' 'echo reopened > "$HOME/log"' > master-control
+            tar czf "$asset" master-control icon.svg
+            shasum -a 256 "$asset" > SHA256SUMS.txt
+            dash < "$scratch/install"
+            sleep 1
+            kill -0 "$cli"
+            kill "$cli"
+            if kill -0 "$gui" 2>/dev/null; then kill "$gui"; exit 1; fi
+            grep reopened "$HOME/log"
+            grep settings "$MC_HOME/data"
+            grep 'Type=Application' "$launcher"
+            cmp icon.svg "$XDG_DATA_HOME/icons/hicolor/scalable/apps/master-control.svg"
           fi
       - name: Test the Windows installer with a local release
         if: runner.os == 'Windows'
