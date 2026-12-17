@@ -29,15 +29,23 @@
     [ "${hash%% *}" = "$expected" ] || fail 'Checksum mismatch. Nothing installed.'
 
     target=$parent/master-control
-    share=$HOME/.local/share
+    case ${XDG_DATA_HOME:-} in
+        /*) share=$XDG_DATA_HOME ;;
+        *) share=$HOME/.local/share ;;
+    esac
     icons=$share/icons/hicolor/scalable/apps
     mkdir -p "$icons" "$share/applications"
     tar -C "$stage" -xzf "$stage/package" master-control icon.svg
     chmod 755 "$stage/master-control"
-    # The worker and master run from their own installed paths.
+    # The GUI starts without arguments. Keep CLI sessions using the same binary alive.
+    uid=$(id -u)
     running=no
     for link in /proc/[0-9]*/exe; do
         [ "$link" -ef "$target" ] || continue
+        proc=${link%/exe}
+        [ "$(stat -c %u "$proc")" = "$uid" ] || continue
+        [ "$(tr -cd '\000' < "$proc/cmdline" | wc -c)" -eq 1 ] || continue
+        [ "$(readlink "$link")" = "$target" ] || continue
         pid=${link#/proc/}
         pid=${pid%/exe}
         kill -TERM "$pid"
@@ -49,9 +57,10 @@
             sleep 1
         done
     done
-    mv -f "$stage/master-control" "$target"
-    install -m 644 "$stage/icon.svg" "$icons/master-control.svg"
-    cat > "$share/applications/master-control.desktop" <<EOF
+    mv -fT "$stage/master-control" "$target"
+    chmod 644 "$stage/icon.svg"
+    mv -fT "$stage/icon.svg" "$icons/master-control.svg"
+    cat > "$stage/master-control.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Master Control
@@ -59,6 +68,8 @@ Exec="$target"
 Icon=master-control
 Categories=Utility;
 EOF
+    chmod 644 "$stage/master-control.desktop"
+    mv -fT "$stage/master-control.desktop" "$share/applications/master-control.desktop"
     echo "Installed $target and added Master Control to the applications menu"
     if [ "$running" = yes ]; then
         nohup "$target" </dev/null >/dev/null 2>&1 &

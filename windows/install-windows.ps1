@@ -54,7 +54,10 @@ function Install-MasterControl {
         Expand-Archive -LiteralPath $zip -DestinationPath $work
         $exe = Join-Path $work 'Master Control.exe'
         Unblock-File -LiteralPath $exe
-        $apps = Get-Process -Name 'Master Control' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $target }
+        $session = (Get-Process -Id $PID).SessionId
+        $apps = Get-Process -Name 'Master Control' -ErrorAction SilentlyContinue | Where-Object {
+            $_.SessionId -eq $session -and $_.Path -eq $target -and $_.MainWindowHandle -ne 0
+        }
         foreach ($app in $apps) {
             if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Please close Master Control and retry' }
         }
