@@ -1,4 +1,4 @@
-- [ ] 2026-12-17 (Mac, Linux, Windows): **One-line installers.** dunkelherzmann asked to keep the release downloads and add a command on each system that gets and installs a local copy from GitHub.
+- [x] 2026-12-17 (Mac, Linux, Windows): **One-line installers.** dunkelherzmann asked to keep the release downloads and add a command on each system that gets and installs a local copy from GitHub.
   - [x] Mac
   - [x] Linux
-  - [ ] Windows
+  - [x] Windows

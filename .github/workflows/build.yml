@@ -130,6 +130,7 @@ jobs:
             if ((Get-Content $target) -ne 'old') { throw 'Lost old app' }
             Copy-Item "$dir/download/v1.2.3/$name" "$latest/$name" -Force
             Invoke-Expression $code
+            Remove-Item $latest.FullName -Recurse -Force
             & ([scriptblock]::Create($code)) -Version 1.2.3
             if ((Get-FileHash $target).Hash -ne (Get-FileHash "$dir/Master Control.exe").Hash -or
                 (Get-Content "$app/data") -ne 'settings') { throw 'Upgrade failed' }
