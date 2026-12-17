@@ -35,6 +35,13 @@
     bundle="$stage/Master Control.app"
     ditto -x -k "$stage/package" "$stage"
     [ -x "$bundle/Contents/MacOS/master-control" ] || fail 'Missing application'
+    is_master_control() {
+        [ "$(plutil -extract CFBundleIdentifier raw "$1/Contents/Info.plist")" = org.mastercontrol.app ]
+    }
+    is_master_control "$bundle" || fail 'Wrong package identifier'
+    if [ -e "$target" ] || [ -L "$target" ]; then
+        if [ -L "$target" ] || ! is_master_control "$target"; then fail "Refusing to replace unrelated app at $target"; fi
+    fi
     xattr -dr com.apple.quarantine "$bundle"
     # Ask only the application at this path to quit, even with multiple copies.
     running=$(osascript -l JavaScript - "$target" <<'JXA'
