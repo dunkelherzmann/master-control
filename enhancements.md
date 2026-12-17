@@ -589,3 +589,4 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
   - [ ] Linux
   - [ ] Windows
 - [x] 2026-12-16 (Windows): **Platform folders.** Put the Windows build alongside the existing Linux and Mac folders and share it between release and installation.
+- [x] 2026-12-17: **Write in my voice.** Use first person in trackers and other text I write. Use `dunkelherzmann` for my license credit and design reviews.
