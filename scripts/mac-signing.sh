@@ -4,8 +4,8 @@
 # the Accessibility and Screen Recording it was given. One signed with this identity and a fixed identifier is known
 # by both instead, and keeps them from build to build.
 #
-#   scripts/mac-signing.sh make                       makes the identity, once (it changes the login keychain: only
-#                                                     with dunkelherzmann's yes); says so and changes nothing when it exists
+#   scripts/mac-signing.sh make                       makes the identity, once (it adds a key to the login
+#                                                     keychain); says so and changes nothing when it exists
 #   scripts/mac-signing.sh identity                   prints its SHA-1; nothing, and exit 1, when there is none
 #   scripts/mac-signing.sh sign FILE ID [OPTIONS...]  signs FILE as ID with it (OPTIONS go to codesign); ad hoc, with a
 #                                                     warning, when there is none or it can't be used
