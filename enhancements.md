@@ -596,7 +596,7 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
   - [ ] Linux
   - [ ] Windows
 
-- [x] 2026-12-17: **Retire the old releases carrying my name; publish the latest version under the new naming convention.** v0.2.3 is gone from GitHub; 0.2.290 replaced it, credited to `dunkelherzmann` (`docs/releases-retired.md`).
+- [x] 2026-12-17: **Retire the old releases carrying my name; publish the latest version under the new naming convention.** v0.2.3 is gone from GitHub; 0.2.304 replaced it, credited to `dunkelherzmann` (`docs/releases-retired.md`).
 - [x] 2026-12-17 (Mac, Linux, Windows): **One-line installers.** Keep the release downloads and add a command on each system that gets and installs a local copy from GitHub.
   - [x] Mac
   - [x] Linux

@@ -1,7 +1,7 @@
 # Retired releases
 
 I took this release off GitHub on 2026-12-17: its files and sources carried my real name in the copyright lines.
-Version 0.2.290 replaced it, published and checked first. It's the same app, credited to `dunkelherzmann`. The
+Version 0.2.304 replaced it, published and checked first. It's the same app, credited to `dunkelherzmann`. The
 latest release is always on the [Releases](https://github.com/dunkelherzmann/master-control/releases/latest) page.
 
 ## v0.2.3
