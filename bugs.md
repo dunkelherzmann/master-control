@@ -403,3 +403,5 @@ marked *found in testing*.
   - [x] Mac
 - [ ] 2026-12-18 (Linux, *found in installer review*): **When `~/.local/bin` is a symbolic link, an upgrade can leave the old window running.** The installer compares the path in `/proc` with the link name. Resolve the directory before comparing paths and test that the app reopens.
   - [ ] Linux
+- [ ] 2026-12-18 (Linux): **The Linux release tarball carries a macOS file attribute.** release.sh packs it on the Mac with `tar -czf`, which stores `com.apple.provenance`, so unpacking it on Linux (the installer does) prints `tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'`. It installs fine; the warning is noise. Pack with `--no-xattrs` (or `COPYFILE_DISABLE=1`). *Found in the 0.2.304 release*.
+  - [ ] Linux
