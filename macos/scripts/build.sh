@@ -1,6 +1,7 @@
 #!/bin/sh
-# Builds "Master Control.app" for this Mac into dist/: the program, its icon and its Info.plist, signed ad hoc.
-# Uses only cargo and what ships with macOS (sips, iconutil, codesign).
+# Builds "Master Control.app" for this Mac into dist/: the program, its icon and its Info.plist, signed with Master
+# Control's own identity (scripts/mac-signing.sh), or ad hoc when this Mac has none.
+# Uses only cargo and what ships with macOS (sips, iconutil, codesign, security).
 #
 #   macos/scripts/build.sh
 set -eu
@@ -26,6 +27,6 @@ done
 iconutil -c icns "$SET" -o "$APP/Contents/Resources/AppIcon.icns"
 rm -rf "$(dirname "$SET")"
 
-# Signed with no identity: enough for this Mac to run it; another Mac asks once (right-click, Open).
-codesign --force --sign - "$APP" >/dev/null 2>&1
+# Enough for this Mac to run it; another Mac asks once (right-click, Open).
+scripts/mac-signing.sh sign "$APP" org.mastercontrol.app
 echo "$APP"

@@ -29,17 +29,17 @@ pub fn installed_program() -> PathBuf {
 /// Puts a copy of this program at `program`: as a new file moved into place, so a copy that is running goes on
 /// undisturbed, and on a Mac with a signature of its own (one cut out of an app carries the app's, which no longer
 /// fits it).
-pub fn place(current: &Path, program: &Path) -> io::Result<()> {
+/// Returns the warning when it could only be signed ad hoc.
+pub fn place(current: &Path, program: &Path) -> io::Result<Option<String>> {
     let failed = |what: &str, error: io::Error| io::Error::other(format!("the program couldn't be {what} {}: {error}", program.display()));
     std::fs::create_dir_all(program.parent().unwrap_or(Path::new("."))).map_err(|error| failed("given its folder for", error))?;
     let mut name = program.file_name().unwrap_or_default().to_os_string();
     name.push(".new");
     let new = program.with_file_name(name);
     std::fs::copy(current, &new).map_err(|error| failed("copied to", error))?;
-    if cfg!(target_os = "macos") {
-        let _ = Command::new("/usr/bin/codesign").args(["--force", "--sign", "-"]).arg(&new).output();
-    }
-    std::fs::rename(&new, program).map_err(|error| failed("moved to", error))
+    let warning = if cfg!(target_os = "macos") { mc_agent::install::sign_mac(&new, "org.mastercontrol.mctl") } else { None };
+    std::fs::rename(&new, program).map_err(|error| failed("moved to", error))?;
+    Ok(warning)
 }
 
 const FIREWALL_RULE: &str = "Master Control pairing";
@@ -85,8 +85,9 @@ pub fn start(any_network: bool) -> io::Result<Vec<String>> {
     let behind = program.with_file_name("lib").join("mctl");
     let target = if behind.exists() { behind } else { program.clone() };
     if current != target {
-        place(&current, &target)?;
+        let warning = place(&current, &target)?;
         done.push(format!("the program is at {}", target.display()));
+        done.extend(warning);
     }
     done.extend(firewall(true, any_network));
     // The guide for the agents, beside the program: one that can read files but not run commands finds it there.

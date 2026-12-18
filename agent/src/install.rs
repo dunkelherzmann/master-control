@@ -9,7 +9,7 @@
 //!   master reach the worker's port on private networks. Must be run from an elevated prompt.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const SERVICE: &str = "master-control";
@@ -113,6 +113,35 @@ pub fn task(program: &str, user: &str, name: Option<&str>) -> String {
     )
 }
 
+/// The name of Master Control's own signing identity on a Mac, made once by `scripts/mac-signing.sh make`.
+pub const MAC_IDENTITY: &str = "Master Control Local";
+
+/// Signs a program placed on a Mac as `identifier`, with Master Control's own identity when the keychain has it: macOS
+/// then knows the program by that certificate, not by the hash of its bytes, and keeps the Accessibility and Screen
+/// Recording given to it from one build to the next. Without it, or when it can't be used, the program is signed ad
+/// hoc, and the line returned says so.
+pub fn sign_mac(file: &Path, identifier: &str) -> Option<String> {
+    let listing = Command::new("/usr/bin/security").args(["find-identity", "-p", "codesigning"]).output().map(|out| String::from_utf8_lossy(&out.stdout).into_owned()).unwrap_or_default();
+    let identity = mac_identity(&listing);
+    let codesign = |with: &str| Command::new("/usr/bin/codesign").args(["--force", "--sign", with, "--identifier", identifier]).arg(file).output().is_ok_and(|out| out.status.success());
+    if identity.as_deref().is_some_and(codesign) {
+        return None;
+    }
+    let _ = codesign("-");
+    Some(format!(
+        "{} is signed ad hoc{}: macOS forgets its Accessibility and Screen Recording at each update (make Master Control's signing identity once with scripts/mac-signing.sh make)",
+        file.display(),
+        if identity.is_some() { format!(" (\"{MAC_IDENTITY}\" couldn't sign it)") } else { String::new() }
+    ))
+}
+
+/// The SHA-1 of the identity in `security find-identity -p codesigning`'s listing, whose lines read
+/// `  1) <SHA-1> "<name>" (<status>)`.
+pub fn mac_identity(listing: &str) -> Option<String> {
+    let name = format!("\"{MAC_IDENTITY}\"");
+    listing.lines().find(|line| line.contains(&name)).and_then(|line| line.split_whitespace().nth(1)).map(str::to_string)
+}
+
 /// The networks the Windows firewall rule lets the master in from. Private only, unless the machine's network is
 /// marked Public and its owner chose to allow that too.
 pub fn firewall_profiles(any_network: bool) -> &'static str {
@@ -151,11 +180,10 @@ pub fn install(name: Option<&str>, any_network: bool) -> io::Result<Vec<String>>
         let new = program.with_file_name(name);
         let failed = |what: &str, error: io::Error| io::Error::other(format!("the program couldn't be {what} {}: {error}", program.display()));
         std::fs::copy(&current, &new).map_err(|error| failed("copied to", error))?;
-        if cfg!(target_os = "macos") {
-            let _ = std::process::Command::new("/usr/bin/codesign").args(["--force", "--sign", "-"]).arg(&new).output();
-        }
+        let warning = if cfg!(target_os = "macos") { sign_mac(&new, "org.mastercontrol.mc-agent") } else { None };
         std::fs::rename(&new, &program).map_err(|error| failed("moved to", error))?;
         done.push(format!("copied the program to {}", program.display()));
+        done.extend(warning);
     }
     let path = program.to_string_lossy().into_owned();
     #[cfg(target_os = "linux")]
@@ -604,6 +632,13 @@ pub fn uninstall() -> io::Result<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_mac_identity_is_found_by_its_name_alone() {
+        let listing = "\nPolicy: Code Signing\n  Matching identities\n  1) 1111111111111111111111111111111111111111 \"Master Control Local Old\" (CSSMERR_TP_NOT_TRUSTED)\n  2) BA5AC8C017275E37AF1C5EBD7554ADD6E691DDB3 \"Master Control Local\" (CSSMERR_TP_NOT_TRUSTED)\n     2 identities found\n";
+        assert_eq!(super::mac_identity(listing).as_deref(), Some("BA5AC8C017275E37AF1C5EBD7554ADD6E691DDB3"));
+        assert_eq!(super::mac_identity("     0 identities found\n"), None);
+    }
+
     use super::*;
 
     #[test]

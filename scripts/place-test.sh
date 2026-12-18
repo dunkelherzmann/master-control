@@ -48,7 +48,7 @@ LINUX_HOST=linux WINDOWS_HOST=windows
 REAL="$PWD"
 machines() { # old version everywhere
     F="$TMP/full"; rm -rf "$F"; mkdir -p "$F/bin" "$F/repo/scripts" "$F/repo/macos/scripts" "$F/home/.local/opt/master-control" "$F/lin/.local/bin" "$F/lin/Desktop" "$F/app/Contents/MacOS"
-    cp "$REAL/scripts/place.sh" "$F/repo/scripts/"; mkdir -p "$F/repo/mctl/src/bin"; echo "// launcher 1" >"$F/repo/mctl/src/bin/mctl-launch.rs"; printf '#!/bin/sh\necho 9\n' >"$F/repo/scripts/version.sh"
+    cp "$REAL/scripts/place.sh" "$REAL/scripts/mac-signing.sh" "$F/repo/scripts/"; mkdir -p "$F/repo/mctl/src/bin"; echo "// launcher 1" >"$F/repo/mctl/src/bin/mctl-launch.rs"; printf '#!/bin/sh\necho 9\n' >"$F/repo/scripts/version.sh"
     program() { printf '#!/bin/sh\n[ "${1:-}" = --version ] && echo "prog %s" && exit\n[ "${NOSTART:-}" ] && [ %s = 9 ] && exit 0\nrm -f "$HOME/.local/bin/mc-agent"; cp "$0" "$HOME/.local/bin/mc-agent"; echo %s >"$HOME/running"\n' "$2" "$2" "$2" >"$1"; chmod +x "$1"; touch -t 202601010000 "$1"; }  # same size and time, as a build's can be: only the contents tell
     program "$F/lin/.local/bin/mc-agent" 8; program "$F/lin/Desktop/master-control" 8; echo 8 >"$F/lin/running"
     printf '#!/bin/sh\n[ "$1" = --version ] && echo "mctl 8" && exit\n[ "$1" = call ] && echo "$2" >>"%s/asked" && [ "$2" = box ] && echo "{\\"version\\":\\"$(cat %s/lin/running)\\"}"\n' "$F" "$F" >"$F/home/.local/opt/master-control/mctl"
@@ -64,11 +64,23 @@ HOME="$F/lin" PATH="$F/bin:$PATH" sh -c "$1"
 X
     printf '#!/bin/bash\nwhile [ "$1" != sh ]; do shift; done\n"$@" >/dev/null 2>&1 &\n' >"$F/bin/systemd-run"
     printf '#!/bin/sh\n[ "$2" = list-units ] && echo "${UNDERWAY:-}"\nexit 0\n' >"$F/bin/systemctl"
-    printf '#!/bin/sh\n[ -n "${OPENS:-}" ] && { echo x >>"%s/pg"; [ "$(wc -l <"%s/pg")" -ge 2 ]; exit; }\nexit ${WINDOW_OPEN:-1}\n' "$F" "$F" >"$F/bin/pgrep"; printf '#!/bin/sh\nexit ${BADSIGN:-0}\n' >"$F/bin/codesign"
+    printf '#!/bin/sh\n[ -n "${OPENS:-}" ] && { echo x >>"%s/pg"; [ "$(wc -l <"%s/pg")" -ge 2 ]; exit; }\nexit ${WINDOW_OPEN:-1}\n' "$F" "$F" >"$F/bin/pgrep"
+    # codesign: what it signs, in "signed"; a copy reads as signed the way it last was (its ".new" counts), ad hoc
+    # always when ADHOC is set. An app is copied whole after it is signed, so it reads as the last app signed. security: lists the identity when IDENTITY is set.
+    cat >"$F/bin/codesign" <<'X'
+#!/bin/bash
+F="$(dirname "$(dirname "$0")")"; echo "$*" >>"$F/signed"
+if [[ "$*" == *-r-* ]]; then
+    file="${!#}"; if [ -d "$file" ]; then last="$(grep -F -- "--sign " "$F/signed" | grep -F org.mastercontrol.app | tail -1)"; else last="$(grep -F -- "--sign " "$F/signed" | grep -E -- " $file(\.new)?$" | tail -1)"; fi
+    if [ -z "${ADHOC:-}" ] && [ -n "$last" ] && [[ "$last" != *"--sign -"* ]]; then echo 'designated => identifier "x" and certificate leaf = H"abc"'; else echo 'designated => cdhash H"00"'; fi
+fi
+[ "$1" != -v ] || exit ${BADSIGN:-0}  # BADSIGN: the app copied into place fails its check
+X
+    printf '#!/bin/sh\n[ -z "${IDENTITY:-}" ] || echo "  1) ABC \\"Master Control Local\\" (CSSMERR_TP_NOT_TRUSTED)"\n' >"$F/bin/security"
     printf '#!/bin/sh\n[ -z "${NODITTO:-}" ] && cp -Rp "$1" "$2"\n' >"$F/bin/ditto"; printf '#!/bin/sh\n/bin/sleep 0.02\n' >"$F/bin/sleep"
     printf '#!/bin/sh\n[ "$1" = status ] && exit; [ "$1" = archive ] && exit; [ "$1" = fetch ] && exit ${NONET:-0}; [ "$2" = HEAD ] && [ -n "${BRANCH:-}" ] && echo def && exit; echo abc\n' >"$F/bin/git"
     printf '#!/bin/sh\n[ -z "${NOBUILD:-}" ] || exit 1; mkdir -p target/release; sed "s/mctl 8/mctl 9/" "%s/mctl8" >target/release/mctl; printf "#!/bin/sh\\nexec \\"\\$(dirname \\"\\$0\\")/lib/mctl\\" \\"\\$@\\"\\n" >target/release/mctl-launch; chmod +x target/release/mctl target/release/mctl-launch\n' "$F" >"$F/bin/cargo"
-    printf '#!/bin/sh\nmkdir -p "dist/Master Control.app/Contents/MacOS"; cp -p "%s/new" "dist/Master Control.app/Contents/MacOS/master-control"\n' "$F" >"$F/repo/macos/scripts/build.sh"
+    printf '#!/bin/sh\nmkdir -p "dist/Master Control.app/Contents/MacOS"; cp -p "%s/new" "dist/Master Control.app/Contents/MacOS/master-control"; scripts/mac-signing.sh sign "dist/Master Control.app" org.mastercontrol.app\n' "$F" >"$F/repo/macos/scripts/build.sh"
     cp "$F/home/.local/opt/master-control/mctl" "$F/mctl8"
     program "$F/new" 9; chmod +x "$F"/bin/* "$F/repo/macos/scripts/build.sh" "$F/repo/scripts/"* "$F/home/.local/opt/master-control/mctl"
 }
@@ -115,4 +127,27 @@ machines; place env BADSIGN=1 OPENS=1 scripts/place.sh mac; expect "mac: a windo
 machines; place env NOBUILD=1 scripts/place.sh mac; expect "mac: a failed build replaces nothing" fail "$OLDLIN $OLDMAC" "nothing was replaced"
 machines; place env WINDOW_OPEN=0 scripts/place.sh mac; expect "mac: an open window isn't replaced" fail "$OLDLIN mac 8/8 kept 8/8" "window is open"
 machines; sed 's/^case "\$MODE" in$/swap windows mc-previous x; exit; case x in/' "$F/repo/scripts/place.sh" >"$F/repo/scripts/p.sh"; chmod +x "$F/repo/scripts/p.sh"; place env NOPUT=1 scripts/p.sh windows; [ "$GOT" = fail ] && ! grep -q "schtasks /Create" "$F/sent" && echo "ok   windows: what can't be sent isn't started" || { echo "FAIL windows put: $OUT"; FAILED=1; }
+# Signing: with Master Control's own identity when the Mac has it, ad hoc with a warning when it hasn't.
+said() { grep -q -- "$1" "$F/signed"; }
+machines; place scripts/place.sh mac; [ "$GOT" = ok ] && [[ "$OUT" == *"signed ad hoc"*"mac-signing.sh make"* ]] && said "--sign - --identifier org.mastercontrol.mctl-launch -o runtime" && said "--sign - --identifier org.mastercontrol.mctl " && echo "ok   mac: with no identity, placed ad hoc and said so" || { echo "FAIL mac ad hoc: $GOT $OUT"; FAILED=1; }
+rm -f "$F/signed"; place env IDENTITY=1 scripts/place.sh mac; [ "$GOT" = ok ] && [[ "$OUT" == *"launcher is new"* ]] && [[ "$OUT" != *"ad hoc"* ]] && said "--sign ABC --identifier org.mastercontrol.mctl-launch -o runtime" && said "--sign ABC --identifier org.mastercontrol.mctl " && echo "ok   mac: once the identity is made, an ad hoc launcher is put in place again, signed with it" || { echo "FAIL mac identity: $GOT $OUT"; FAILED=1; }
+place env IDENTITY=1 scripts/place.sh mac; [ "$GOT" = ok ] && [[ "$OUT" != *"launcher is new"* ]] && echo "ok   mac: a launcher signed with the identity is kept" || { echo "FAIL mac identity kept: $GOT $OUT"; FAILED=1; }
+machines; place env IDENTITY=1 ADHOC=1 scripts/place.sh mac; expect "mac: a copy still ad hoc beside the identity fails, put back" fail "$OLDLIN mac 8/8 kept 8/8" "put back as it was"
+
+# The real thing, on a Mac, in a keychain of its own: an identity made by mac-signing.sh gives two different programs
+# the same requirement, which its check accepts and an ad hoc one's it refuses.
+if [ "$(uname)" = Darwin ]; then
+    K="$TMP/test.keychain-db"
+    security create-keychain -p test "$K" && trap 'security delete-keychain "$K" 2>/dev/null; rm -rf "$TMP"' EXIT
+    export MC_SIGN_KEYCHAIN="$K"
+    cp /bin/echo "$TMP/one"; cp /bin/cat "$TMP/two"
+    scripts/mac-signing.sh sign "$TMP/one" org.mastercontrol.test 2>"$TMP/warned"; adhoc=$?
+    if [ "$adhoc" = 0 ] && grep -q "signed ad hoc" "$TMP/warned" && ! scripts/mac-signing.sh check "$TMP/one" 2>/dev/null; then echo "ok   signing: none yet, ad hoc and refused by the check"; else echo "FAIL signing ad hoc"; FAILED=1; fi
+    scripts/mac-signing.sh make >/dev/null && scripts/mac-signing.sh make | grep -q "already there" || { echo "FAIL signing: make"; FAILED=1; }
+    ! scripts/mac-signing.sh check "$TMP/one" 2>/dev/null || { echo "FAIL signing: an ad hoc copy passes beside the identity"; FAILED=1; }
+    scripts/mac-signing.sh sign "$TMP/one" org.mastercontrol.test -o runtime 2>"$TMP/warned" && scripts/mac-signing.sh sign "$TMP/two" org.mastercontrol.test 2>>"$TMP/warned"
+    r1="$(codesign -d -r- "$TMP/one" 2>&1 | grep designated)"; r2="$(codesign -d -r- "$TMP/two" 2>&1 | grep designated)"
+    if [ ! -s "$TMP/warned" ] && [ -n "$r1" ] && [ "$r1" = "$r2" ] && [[ "$r1" == *"certificate leaf"* ]] && scripts/mac-signing.sh check "$TMP/one" "$TMP/two" && [ "$("$TMP/one" hi)" = hi ]; then echo "ok   signing: two programs, one requirement, and they still run"; else echo "FAIL signing: $r1 / $r2"; FAILED=1; fi
+    unset MC_SIGN_KEYCHAIN
+fi
 exit $FAILED

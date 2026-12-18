@@ -127,7 +127,12 @@ Claude app does for its MCP servers) and `permissions_advice` (what to switch on
 is known to macOS by the hash of its bytes, so on the Mac the master runs behind a small launcher (`mctl`, from
 `mctl/src/bin/mctl-launch.rs`) that starts the master itself (`lib/mctl`) as its child: the permissions go to the
 launcher, whose bytes stay the same from build to build, and a new master keeps them. `scripts/place.sh` puts the
-launcher in place once, and again only when its source changes, and then says the permissions must be given again. On macOS positions are in points, and a picture of a dense
+launcher in place once, and again only when its source changes, and then says the permissions must be given again. Every program put on the Mac (launcher, master, app, worker) is signed with Master Control's own identity,
+"Master Control Local", a self-signed certificate in the login keychain made once by `scripts/mac-signing.sh make`, and a
+fixed identifier (`org.mastercontrol.mctl-launch`, `.mctl`, `.app`, `.mc-agent`): macOS then knows each by that
+certificate, not its bytes, so even a new launcher keeps its permissions. Until the identity is made they are signed ad
+hoc, and the install warns with that command; once it is, `place.sh` puts an ad hoc launcher in place again and fails on
+any copy still signed ad hoc (`mac-signing.sh check`). On macOS positions are in points, and a picture of a dense
 display has more pixels than points, which the tools account for; on Windows the agent
 starts at sign-in with highest privileges; on Linux the helper gets root.
 

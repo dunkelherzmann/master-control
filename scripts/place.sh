@@ -26,6 +26,8 @@
 #   - The Mac's master runs behind a launcher (mctl/src/bin/mctl-launch.rs) that macOS's Accessibility and Screen
 #     Recording are given to: it is put in place once, and again only when its source changes, so a new master keeps
 #     both. A launcher put in place says so: the two permissions are then given again.
+#   - Each is signed with Master Control's own identity when this Mac has it (scripts/mac-signing.sh), then known to
+#     macOS by its certificate rather than its bytes; without it, ad hoc, with a warning that says how to make it.
 set -eu
 MODE=place
 case "${1:-}" in --back | --drill) MODE="${1#--}"; shift ;; esac
@@ -132,13 +134,21 @@ mac_app() { # source: the window's check and the copy together
 }
 # Moved into place: a copy over the old file keeps a signature that macOS kills it for.
 # Writable by no one else: the launcher refuses to start a master others could change.
-mac_master() { t="$MASTER"; [ ! -e "$REAL" ] || t="$REAL"; cp -p "$1" "$t.new" && chmod go-w "$t.new" && mv -f "$t.new" "$t"; }
+# A new build is signed with Master Control's own identity (scripts/mac-signing.sh), so its permissions outlive it; a
+# copy put back is already signed as it was.
+mac_master() { # source [sign]
+    t="$MASTER"; [ ! -e "$REAL" ] || t="$REAL"
+    cp -p "$1" "$t.new" && chmod go-w "$t.new" && { [ -z "${2:-}" ] || scripts/mac-signing.sh sign "$t.new" org.mastercontrol.mctl; } && mv -f "$t.new" "$t"
+}
+# With the identity made, every copy on the Mac must carry it: one signed ad hoc would lose its permissions again.
+mac_signed() { ! scripts/mac-signing.sh identity >/dev/null || scripts/mac-signing.sh check "$MASTER" "$REAL" "$APP"; }
 mac_launcher() { # the launcher in front of the master: put in place once, and again only when its source changed
     # The stamp holds the launcher's source and the file put in place, so a launcher overwritten since is put back.
     sum="$(cksum <mctl/src/bin/mctl-launch.rs)"
-    [ "$(cat "$STAMP" 2>/dev/null)" = "$sum $(cksum <"$MASTER")" ] && return 0
+    # Put in place again, too, when the identity has been made since: signed ad hoc, it is known by its bytes only.
+    [ "$(cat "$STAMP" 2>/dev/null)" = "$sum $(cksum <"$MASTER")" ] && { ! scripts/mac-signing.sh identity >/dev/null || scripts/mac-signing.sh check "$MASTER" 2>/dev/null; } && return 0
     # Hardened runtime: the launcher ignores DYLD_* variables, so nothing can be loaded into it to borrow its permissions.
-    cp -p target/release/mctl-launch "$MASTER.new" && chmod go-w "$MASTER.new" && codesign --force --sign - -o runtime "$MASTER.new" && mv -f "$MASTER.new" "$MASTER" && echo "$sum $(cksum <"$MASTER")" >"$STAMP" || return 1
+    cp -p target/release/mctl-launch "$MASTER.new" && chmod go-w "$MASTER.new" && scripts/mac-signing.sh sign "$MASTER.new" org.mastercontrol.mctl-launch -o runtime && mv -f "$MASTER.new" "$MASTER" && echo "$sum $(cksum <"$MASTER")" >"$STAMP" || return 1
     echo "  the Mac's launcher is new: in System Settings > Privacy & Security, give $MASTER Accessibility and Screen Recording (remove an old entry with -, then add it with +)"
 }
 app_number() { number "$1/Contents/MacOS/master-control"; }
@@ -218,7 +228,7 @@ for machine in "$@"; do
         if [ "$(app_number "$APP")" != "$VERSION" ]; then
             rm -rf "$KEPT/new.app" && ditto "$FOUND/Master Control.app" "$KEPT/new.app" && rm -rf "$KEPT/Master Control.app" && mv "$KEPT/new.app" "$KEPT/Master Control.app" || die "the Mac's app couldn't be kept; nothing was replaced"
         fi
-        if mac_app "$BUILT" && mac_master target/release/mctl && mac_launcher && [ "$(number "$MASTER")" = "$VERSION" ] && [ "$(app_number "$APP")" = "$VERSION" ]; then rm -rf "$FOUND"; else
+        if mac_app "$BUILT" && mac_master target/release/mctl sign && mac_launcher && mac_signed && [ "$(number "$MASTER")" = "$VERSION" ] && [ "$(app_number "$APP")" = "$VERSION" ]; then rm -rf "$FOUND"; else
             # mac_app checks the window again: one opened in these seconds isn't replaced.
             if mac_master "$FOUND/mctl" && { (mac_app "$FOUND/Master Control.app") || true; } && diff -rq "$FOUND/Master Control.app" "$APP" >/dev/null && cmp -s "$FOUND/mctl" "$REAL"; then die "the Mac's replacement failed; it was put back as it was"; fi
             die "the Mac's replacement failed, and it couldn't be put back; what was there is in $FOUND"
