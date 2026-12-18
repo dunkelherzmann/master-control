@@ -51,7 +51,8 @@ mc-exec "$LINUX_HOST" --timeout 1800 "set -e; rm -rf /tmp/$DIR; mkdir /tmp/$DIR;
     cd /; rm -rf /tmp/$DIR" >"$WORK/linux.log" || { cat "$WORK/linux.log" >&2; exit 1; }
 mc-exec "$LINUX_HOST" --get "$LHOME/.cache/mc-check-target/x86_64-unknown-linux-musl/release/master-control" "$WORK/master-control"
 chmod +x "$WORK/master-control"
-tar -C "$WORK" -czf "$OUT/Master-Control-$VERSION-linux-x86_64.tar.gz" master-control
+# No Mac file attributes (Linux tar warns about com.apple.provenance) and no local account name in the tarball.
+COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname root --gname root -C "$WORK" -czf "$OUT/Master-Control-$VERSION-linux-x86_64.tar.gz" master-control
 
 # Windows.
 WTEMP="$(mc-exec "$WINDOWS_HOST" 'echo %TEMP%' | tr -d '\r\n')" WLOCAL="$(mc-exec "$WINDOWS_HOST" 'echo %LOCALAPPDATA%' | tr -d '\r\n')"
