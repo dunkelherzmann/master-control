@@ -422,6 +422,26 @@ mod tests {
     }
 
     #[test]
+    fn with_the_mac_app_installed_agents_start_the_app_as_the_master() {
+        let program = Path::new("/u/.local/opt/master-control/mctl");
+        let app = Path::new("/Applications/Master Control.app/Contents/MacOS/master-control");
+        // macOS gives Local Network, Accessibility and Screen Recording to the app that answers for a process; the
+        // Claude app makes each MCP server answer for itself, so the server must be the app's own program.
+        let server = Server::of(program, Some(app));
+        assert_eq!((server.command.as_path(), server.args.as_slice()), (app, ["master", "mcp"].as_slice()));
+        let plain = Server::of(program, None);
+        assert_eq!((plain.command.as_path(), plain.args.as_slice()), (program, ["mcp"].as_slice()));
+        assert_eq!(toml_with("", Some(&server)), format!("[mcp_servers.master-control]\ncommand = '{}'\nargs = [\"master\", \"mcp\"]\n", app.display()));
+        let root = std::env::temp_dir().join(format!("mc-app-{}", std::process::id()));
+        assert_eq!(installed_app(&root), None, "no app there");
+        let inside = root.join("Master Control.app/Contents/MacOS");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::write(inside.join("master-control"), b"").unwrap();
+        assert_eq!(installed_app(&root), Some(inside.join("master-control")));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn this_very_test_is_a_running_program_and_a_made_up_one_is_not() {
         let own = std::env::current_exe().unwrap();
         let name = own.file_stem().unwrap().to_str().unwrap();

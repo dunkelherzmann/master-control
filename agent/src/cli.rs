@@ -188,3 +188,19 @@ fn fail(message: &str) -> ExitCode {
     eprintln!("mc-agent: {message}");
     ExitCode::from(2)
 }
+
+#[cfg(test)]
+mod helper_tests {
+    #[test]
+    fn every_helper_the_agent_starts_from_its_own_program_is_named() {
+        // A program that holds the agent inside it (the app) must hand these on, or it opens its window instead.
+        let source = [include_str!("observe/mod.rs"), include_str!("observe/mac_events.rs"), include_str!("listen/mod.rs")].concat();
+        for helper in super::HELPERS {
+            assert!(source.contains(&format!("\"{helper}\"")), "{helper} is started somewhere");
+        }
+        for started in ["observe-run", "observe-events", "listen-run"] {
+            assert!(super::is_helper(started), "{started}");
+        }
+        assert!(!super::is_helper("start"));
+    }
+}
