@@ -409,3 +409,5 @@ marked *found in testing*.
   - [x] Mac
 - [x] 2026-12-19 (Linux): **The Linux release tarball names my Mac account as its file's owner.** `tar` stores the packing account's user and group names, so 0.2.304's tarball showed my local account name to anyone who listed it (`tar -tv`). release.sh now packs it as root:root. *Found in the HR1 re-release*.
   - [x] Linux
+- [x] 2026-12-19 (Mac, *found in the slot waits*): **Linux checks queued for hours on the one Linux worker while the Mac's Linux VM sat idle.** `scripts/check.sh` now runs its Linux tests on whichever of the Linux worker and the Mac's Linux VM is free first; a set `MC_LINUX_HOST` pins them to one machine. The VM got Xvfb and the other packages the X11 tests use.
+  - [x] Linux

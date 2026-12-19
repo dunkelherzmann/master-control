@@ -11,13 +11,18 @@ import { fileURLToPath } from "node:url";
 
 const scripts = path.dirname(fileURLToPath(import.meta.url));
 
-// The stand-in slot.py: run executes the command, down answers from $STUB_DOWN, owe prints and logs.
+// The stand-in slot.py: run executes the command (a pooled one on its first lane not down, named in SLOT_LANE), down
+// answers from $STUB_DOWN, owe prints and logs.
 const slot = `import os, subprocess, sys
 a = sys.argv[1:]
+down = os.environ.get("STUB_DOWN", "").split()
 if a[0] == "run":
-    sys.exit(subprocess.call(a[a.index("--") + 1:]))
+    lanes = a[1].split("|")
+    lane = ([l for l in lanes if l not in down] or lanes)[0]
+    env = {**os.environ, "SLOT_LANE": lane} if len(lanes) > 1 else os.environ
+    sys.exit(subprocess.call(a[a.index("--") + 1:], env=env))
 if a[0] == "down":
-    sys.exit(0 if a[1] in os.environ.get("STUB_DOWN", "").split() else 1)
+    sys.exit(0 if a[1] in down else 1)
 if a[0] == "owe":
     open(os.environ["LOG"], "a").write("owe %s %s\\n" % (a[1], os.path.realpath(a[2])))
     print("%s: skipped (down), owed" % a[1])
@@ -34,7 +39,7 @@ echo "ok 1 - stub"
 exit 0
 `;
 
-function check(machines, { down = "", failHost = "" } = {}) {
+function check(machines, { down = "", failHost = "", pin = "" } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "check-down-test-"));
     try {
         const repo = path.join(dir, "repo"), home = path.join(dir, "home"), log = path.join(dir, "log");
@@ -49,7 +54,8 @@ function check(machines, { down = "", failHost = "" } = {}) {
         spawnSync("git", ["init", "-q", "-b", "main", repo]);
         git("add", "."); git("commit", "-qm", "base");
         const env = { ...process.env, HOME: home, PATH: `${path.join(repo, "scripts")}:${process.env.PATH}`, LOG: log, STUB_DOWN: down, FAIL_HOST: failHost };
-        for (const name of Object.keys(env)) if (/(^|_)(LINUX|WINDOWS)_HOST$/.test(name)) delete env[name];
+        for (const name of Object.keys(env)) if (/(^|_)(LINUX|WINDOWS)_HOST$|^SLOT_/.test(name)) delete env[name];
+        if (pin) env.MC_LINUX_HOST = pin;
         const run = spawnSync("sh", [path.join(repo, "scripts/check.sh"), ...machines], { encoding: "utf8", env, cwd: repo });
         let calls = [];
         try { calls = [...new Set(fs.readFileSync(log, "utf8").trim().split("\n"))].sort(); } catch {}
@@ -83,8 +89,22 @@ test("Windows down and Linux failing: the run still fails", () => {
     assert.match(r.out, /^windows: skipped \(down\), owed$/m);
 });
 
+test("Linux worker down: the Linux run goes to linux-vm and nothing is owed", () => {
+    const r = check(["linux", "windows"], { down: "linux" });
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /^linux: passed/m);
+    assert.deepEqual(r.calls, ["mc-exec linux-vm", "mc-exec windows"]);
+});
+
+test("Linux pinned to the worker and it is down: skipped and owed, linux-vm is not used", () => {
+    const r = check(["linux"], { down: "linux", pin: "linux" });
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /^linux: skipped \(down\), owed$/m);
+    assert.deepEqual(r.calls, [`owe linux ${r.repo}`]);
+});
+
 test("Both down: nothing runs, both owed, the run passes", () => {
-    const r = check(["linux", "windows"], { down: "linux windows" });
+    const r = check(["linux", "windows"], { down: "linux linux-vm windows" });
     assert.equal(r.status, 0, r.out);
     assert.match(r.out, /^linux: skipped \(down\), owed$/m);
     assert.match(r.out, /^windows: skipped \(down\), owed$/m);
@@ -92,7 +112,7 @@ test("Both down: nothing runs, both owed, the run passes", () => {
 });
 
 test("Only Linux asked for and it is down: nothing runs, it is owed, and the run says nothing ran", () => {
-    const r = check(["linux"], { down: "linux" });
+    const r = check(["linux"], { down: "linux linux-vm" });
     assert.equal(r.status, 0, r.out);
     assert.match(r.out, /^linux: skipped \(down\), owed$/m);
     assert.match(r.out, /nothing ran/);

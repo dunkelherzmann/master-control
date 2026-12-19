@@ -23,6 +23,12 @@
 # there instead of running beside it (two Windows checks failed beside a mutation run, 2026-12-06). It runs this script
 # again for its machine (`check.sh --phase MACHINE`, with DIR and TAR in the environment) inside the slot. Security
 # runs outside the slots. Without slot.py, runs go straight ahead.
+#
+# The Linux run takes whichever of linux (the Linux worker) and linux-vm (the Mac's arm64 Linux VM) is free first
+# (`slot.py run "linux|linux-vm"`, which names the lane in SLOT_LANE, also its Master Control name): the linux slot
+# waited 3,508 min in a day while linux-vm ran nothing (2026-12-19). Its tests need no desktop of the machine's own
+# (the X11 ones start their own Xvfb). A set MC_LINUX_HOST pins it to that one machine and its slot (linux-vm, else
+# linux).
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PATH="$ROOT/scripts:$PATH"  # mc-exec: the copy in this repository, so nothing beyond mctl is needed
@@ -31,6 +37,10 @@ cd "$ROOT" || exit 2
 # scripts/hosts.env (not kept with the project) or the environment. See scripts/hosts.env.example.
 [ -f "$ROOT/scripts/hosts.env" ] && . "$ROOT/scripts/hosts.env"
 LINUX_HOST="${MC_LINUX_HOST:-linux}"
+LINUX_SLOT="linux|linux-vm"
+if [ -n "${MC_LINUX_HOST:-}" ]; then
+    case "$LINUX_HOST" in linux-vm) LINUX_SLOT=linux-vm ;; *) LINUX_SLOT=linux ;; esac
+fi
 WINDOWS_HOST="${MC_WINDOWS_HOST:-windows}"
 LOGS="$ROOT/.build/check"
 SLOT="$HOME/.agents/library/owner-preferences/scripts/slot.py"
@@ -44,6 +54,9 @@ phase() {
             && cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets 2>&1
         ;;
     linux)
+        # In a pooled run the slot names the lane it granted; pinned or without slot.py, LINUX_HOST stands.
+        [ "$LINUX_SLOT" = "linux|linux-vm" ] && [ -n "${SLOT_LANE:-}" ] && LINUX_HOST="$SLOT_LANE"
+        echo "check.sh: Linux run on $LINUX_HOST"
         mc-exec "$LINUX_HOST" --put "$TAR" "/tmp/$DIR.tar" \
          && mc-exec "$LINUX_HOST" --timeout 1900 "rm -rf /tmp/$DIR && mkdir -p /tmp/$DIR && tar -m -x -C /tmp/$DIR -f /tmp/$DIR.tar \
             && rm -f /tmp/$DIR.tar && cd /tmp/$DIR && PATH=\$HOME/.cargo/bin:\$PATH CARGO_TARGET_DIR=\$HOME/.cache/mc-check-target timeout 1800 sh -c 'cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets 2>&1'; \
@@ -71,8 +84,10 @@ fi
 in_slot() {
     if [ -f "$SLOT" ]; then
         if [ "$1" = mac ]; then gb="--gb 6"; else gb=""; fi
+        res="$1"
+        [ "$1" = linux ] && res="$LINUX_SLOT"
         # shellcheck disable=SC2086
-        DIR="$DIR" TAR="$TAR" python3 "$SLOT" run "$1" $gb --who "check.sh master-control $COMMIT" -- sh "$ROOT/scripts/check.sh" --phase "$1"
+        DIR="$DIR" TAR="$TAR" python3 "$SLOT" run "$res" $gb --who "check.sh master-control $COMMIT" -- sh "$ROOT/scripts/check.sh" --phase "$1"
     else
         phase "$1"
     fi
@@ -96,7 +111,14 @@ DOWN=""
 if [ -f "$SLOT" ]; then
     up=""
     for m in $MACHINES; do
-        if [ "$m" != mac ] && python3 "$SLOT" down "$m"; then DOWN="$DOWN $m"; else up="$up $m"; fi
+        # Linux is down only when every lane it may take is.
+        down=""
+        if [ "$m" != mac ]; then
+            down=yes lanes="$m"
+            [ "$m" = linux ] && lanes="$(printf '%s' "$LINUX_SLOT" | tr '|' ' ')"
+            for lane in $lanes; do python3 "$SLOT" down "$lane" || down=""; done
+        fi
+        if [ -n "$down" ]; then DOWN="$DOWN $m"; else up="$up $m"; fi
     done
     MACHINES="${up# }"
 fi

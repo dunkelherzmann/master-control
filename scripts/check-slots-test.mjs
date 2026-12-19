@@ -12,13 +12,17 @@ import { fileURLToPath } from "node:url";
 
 const scripts = path.dirname(fileURLToPath(import.meta.url));
 
-// The stand-in slot.py: run logs its resource and options and runs the command with SLOT_RES set; nothing is down.
+// The stand-in slot.py: run logs its resource and options and runs the command with SLOT_RES set (and for a pooled
+// resource SLOT_LANE: $STUB_LANE, else its first lane); nothing is down.
 const slot = `import os, subprocess, sys
 a = sys.argv[1:]
 if a[0] == "run":
     cut = a.index("--")
     open(os.environ["LOG"], "a").write("slot %s\\n" % " ".join(a[1:cut]))
-    sys.exit(subprocess.call(a[cut + 1:], env={**os.environ, "SLOT_RES": a[1]}))
+    lanes = a[1].split("|")
+    env = {**os.environ, "SLOT_RES": lanes[0] if len(lanes) == 1 else os.environ.get("STUB_LANE") or lanes[0]}
+    if len(lanes) > 1: env["SLOT_LANE"] = env["SLOT_RES"]
+    sys.exit(subprocess.call(a[cut + 1:], env=env))
 if a[0] == "down":
     sys.exit(1)
 sys.exit(2)
@@ -31,7 +35,7 @@ echo "test result: ok. 3 passed; 0 failed"
 exit 0
 `;
 
-function check(args, failHost = "") {
+function check(args, failHost = "", extra = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "check-slots-test-"));
     try {
         const repo = path.join(dir, "repo"), home = path.join(dir, "home"), bin = path.join(dir, "bin"), log = path.join(dir, "log");
@@ -47,7 +51,8 @@ function check(args, failHost = "") {
         spawnSync("git", ["init", "-q", "-b", "main", repo]);
         git("add", "."); git("commit", "-qm", "base");
         const env = { ...process.env, HOME: home, PATH: `${bin}:${path.join(repo, "scripts")}:${process.env.PATH}`, LOG: log, FAIL_HOST: failHost };
-        for (const name of Object.keys(env)) if (/(^|_)(LINUX|WINDOWS)_HOST$|^SLOT_/.test(name)) delete env[name];
+        for (const name of Object.keys(env)) if (/(^|_)(LINUX|WINDOWS)_HOST$|^SLOT_|^STUB_/.test(name)) delete env[name];
+        Object.assign(env, extra);
         const run = spawnSync("sh", [path.join(repo, "scripts/check.sh"), ...args], { encoding: "utf8", env, cwd: repo });
         let lines = [];
         try { lines = fs.readFileSync(log, "utf8").trim().split("\n"); } catch {}
@@ -63,7 +68,7 @@ test("every machine's work runs inside its own slot, the Mac's with a memory res
     for (const m of ["mac", "linux", "windows"]) assert.match(r.out, new RegExp(`^${m}: passed`, "m"));
     const slots = r.lines.filter((l) => l.startsWith("slot ")).sort();
     assert.equal(slots.length, 3, r.lines.join("\n"));
-    assert.match(slots[0], /^slot linux --who check\.sh /);
+    assert.match(slots[0], /^slot linux\|linux-vm --who check\.sh /);
     assert.match(slots[1], /^slot mac --gb [1-9][0-9]* --who check\.sh /);
     assert.match(slots[2], /^slot windows --who check\.sh /);
     // The Mac's tests and every Master Control call, the Windows clean-up included, run in their machine's slot.
@@ -87,5 +92,23 @@ test("a failing machine still fails the run through its slot", () => {
     const r = check(["linux"], "linux");
     assert.equal(r.status, 1, r.out);
     assert.match(r.out, /^linux: FAILED/m);
-    assert.deepEqual(r.lines.filter((l) => l.startsWith("slot ")).map((l) => l.split(" ")[1]), ["linux"]);
+    assert.deepEqual(r.lines.filter((l) => l.startsWith("slot ")).map((l) => l.split(" ")[1]), ["linux|linux-vm"]);
+});
+
+test("the Linux run takes linux or linux-vm and goes to the lane it was given", () => {
+    const r = check(["linux"], "", { STUB_LANE: "linux-vm" });
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /^linux: passed/m);
+    const mcExec = r.lines.filter((l) => l.startsWith("mc-exec "));
+    assert.ok(mcExec.length >= 2, r.lines.join("\n"));
+    for (const l of mcExec) assert.equal(l, "mc-exec linux-vm in linux-vm");
+});
+
+test("a set MC_LINUX_HOST pins the Linux run to that machine and its own slot", () => {
+    for (const [pin, res] of [["linux", "linux"], ["linux-vm", "linux-vm"], ["other-linux", "linux"]]) {
+        const r = check(["linux"], "", { MC_LINUX_HOST: pin });
+        assert.equal(r.status, 0, r.out);
+        assert.deepEqual(r.lines.filter((l) => l.startsWith("slot ")).map((l) => l.split(" ")[1]), [res], pin);
+        for (const l of r.lines.filter((l) => l.startsWith("mc-exec "))) assert.equal(l, `mc-exec ${pin} in ${res}`);
+    }
 });
