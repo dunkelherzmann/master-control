@@ -24,7 +24,10 @@ scan() {
     bad=0
     for f in "$@"; do
         set -- -e "$HOME/" -e 'Users\'
-        for n in $NAMES; do set -- "$@" -e "/home/$n/" -e "$n"; done
+        for n in $NAMES; do
+            # A short or common name (root) would match any program: those are caught by their paths alone.
+            [ "${#n}" -ge 4 ] && [ "$n" != root ] && set -- "$@" -e "/home/$n/" -e "$n"
+        done
         n="$(LC_ALL=C grep -a -c -i -F "$@" "$f" || true)"
         echo "$(basename "$f"): $n home-path lines"
         [ "$n" = 0 ] || bad=1
@@ -67,6 +70,7 @@ ditto -c -k --norsrc --noextattr --noacl --keepParent "dist/Master Control.app" 
 
 # Linux: the one static program, which is the window, the master and the worker.
 LHOME="$(mc-exec "$LINUX_HOST" 'echo $HOME')"
+[ -n "$LHOME" ] || { echo "no home folder from $LINUX_HOST" >&2; exit 1; }
 mc-exec "$LINUX_HOST" --put "$WORK/source.tar" "/tmp/$DIR.tar"
 mc-exec "$LINUX_HOST" --timeout 1800 "set -e; rm -rf /tmp/$DIR; mkdir /tmp/$DIR; tar -m -x -C /tmp/$DIR -f /tmp/$DIR.tar; rm -f /tmp/$DIR.tar; cd /tmp/$DIR
     export PATH=\$HOME/.cargo/bin:\$PATH CARGO_TARGET_DIR=\$HOME/.cache/mc-check-target MC_VERSION=$VERSION
@@ -81,6 +85,7 @@ COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname roo
 # Windows.
 WTEMP="$(mc-exec "$WINDOWS_HOST" 'echo %TEMP%' | tr -d '\r\n')" WLOCAL="$(mc-exec "$WINDOWS_HOST" 'echo %LOCALAPPDATA%' | tr -d '\r\n')"
 WPROF="$(mc-exec "$WINDOWS_HOST" 'echo %USERPROFILE%' | tr -d '\r\n')"
+[ -n "$WPROF" ] || { echo "no profile folder from $WINDOWS_HOST" >&2; exit 1; }
 mc-exec "$WINDOWS_HOST" --put "$WORK/source.tar" "$WTEMP\\$DIR.tar"
 mc-exec "$WINDOWS_HOST" "(if exist %TEMP%\\$DIR rmdir /s /q %TEMP%\\$DIR) & mkdir %TEMP%\\$DIR && tar -m -x -C %TEMP%\\$DIR -f %TEMP%\\$DIR.tar && del /q %TEMP%\\$DIR.tar"
 built=0
