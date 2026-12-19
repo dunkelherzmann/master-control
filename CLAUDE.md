@@ -49,8 +49,10 @@ on Linux, Windows and macOS. Rust core; it productises the `master-control` skil
 - **Installed copies:** `/Applications` on the Mac, the desktop on Linux and Windows. Workers: Linux (service
   `master-control`) and Windows (task "Master Control"), both paired; the Windows firewall rule covers public
   networks too (my choice).
-- **The master** is `~/.local/opt/master-control/mctl` (`machines`, `call MACHINE TOOL JSON`, `mcp`) and is Claude
-  Code's `master-control` MCP server on the Mac. It is the launcher (`mctl/src/bin/mctl-launch.rs`) that holds
+- **The master** is `~/.local/opt/master-control/mctl` (`machines`, `call MACHINE TOOL JSON`, `mcp`). The AI agents'
+  `master-control` MCP server on the Mac is the app's program as `master mcp` (Start registers it): the Claude app
+  starts servers disclaimed, and the launcher then gets no Local Network (workers "No route to host"). Prove an MCP-path
+  change through `/Applications/Claude.app/Contents/Helpers/disclaimer --pgroup -- CMD`. It is the launcher (`mctl/src/bin/mctl-launch.rs`) that holds
   Accessibility and Screen Recording; the master itself is `lib/mctl` beside it. Install with `scripts/place.sh mac`,
   never by copying `target/release/mctl` over `mctl`: that drops the launcher, and the next Claude app server loses
   both permissions (2026-12-12). Change the launcher only when it must: a new one needs both permissions again. The

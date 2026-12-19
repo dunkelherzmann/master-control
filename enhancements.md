@@ -602,6 +602,6 @@ Every request, in the order received. `- [ ]` pending, `- [x]` shipped (with ver
   - [x] Linux
   - [x] Windows
 - [ ] 2026-12-18 **Ask for its permissions after installing.** "after installing the master or worker it should ask these permissions on its own or by opening the relevant menu places and showing the binary on a finder window much like anydesk does when checking if permissions are granted and pointing where to grant them". After an install or update, Master Control checks each permission it needs (on the Mac: Accessibility, which macOS 27 calls Device Control and Data Access; Screen Recording; Full Disk Access). It checks against the installed build, so a grant left on an older build counts as missing. It asks the system prompt where there is one; otherwise it opens that settings page and shows the `mctl` to add in a Finder window, and says which switch to turn on. Workers do the same on their own systems.
-  - [ ] Mac
+  - [x] Mac
   - [ ] Linux
   - [ ] Windows

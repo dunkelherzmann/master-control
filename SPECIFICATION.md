@@ -127,7 +127,15 @@ Claude app does for its MCP servers) and `permissions_advice` (what to switch on
 is known to macOS by the hash of its bytes, so on the Mac the master runs behind a small launcher (`mctl`, from
 `mctl/src/bin/mctl-launch.rs`) that starts the master itself (`lib/mctl`) as its child: the permissions go to the
 launcher, whose bytes stay the same from build to build, and a new master keeps them. `scripts/place.sh` puts the
-launcher in place once, and again only when its source changes, and then says the permissions must be given again. Every program put on the Mac (launcher, master, app, worker) is signed with Master Control's own identity,
+launcher in place once, and again only when its source changes, and then says the permissions must be given again.
+The launcher serves shells; the AI agents' MCP server on a Mac with the app installed is the app's own program run as
+`master mcp` (`agents::Server`): the Claude app starts its servers disclaimed, each answering for itself, and macOS gives
+a disclaimed launcher no Local Network (the workers can't be reached) while the app's program carries the app's grants
+(org.mastercontrol.app). The app hands every helper the agent starts from its own program (`observe-run`,
+`observe-events`, `listen-run`) to the agent. Start in the app then asks for what is missing: Accessibility and
+Screen Recording through macOS's prompts, Full Disk Access (observation's system events) by opening its settings page
+and showing the app in Finder; Local Network is asked by macOS the first time the app reaches a worker. The app's list
+shows a Permissions line, and Start lists each permission as on or missing and where to switch it on. Every program put on the Mac (launcher, master, app, worker) is signed with Master Control's own identity,
 "Master Control Local", a self-signed certificate in the login keychain made once by `scripts/mac-signing.sh make`, and a
 fixed identifier (`org.mastercontrol.mctl-launch`, `.mctl`, `.app`, `.mc-agent`): macOS then knows each by that
 certificate, not its bytes, so even a new launcher keeps its permissions. Until the identity is made they are signed ad
