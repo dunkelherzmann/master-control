@@ -57,8 +57,10 @@ phase() {
         # In a pooled run the slot names the lane it granted; pinned or without slot.py, LINUX_HOST stands.
         [ "$LINUX_SLOT" = "linux|linux-vm" ] && [ -n "${SLOT_LANE:-}" ] && LINUX_HOST="$SLOT_LANE"
         echo "check.sh: Linux run on $LINUX_HOST"
+        # linux-vm's agent runs without XDG_RUNTIME_DIR, so the listening tests' pw-cli found no PipeWire there: the
+        # user's runtime folder (its lingering session's) is set when missing.
         mc-exec "$LINUX_HOST" --put "$TAR" "/tmp/$DIR.tar" \
-         && mc-exec "$LINUX_HOST" --timeout 1900 "rm -rf /tmp/$DIR && mkdir -p /tmp/$DIR && tar -m -x -C /tmp/$DIR -f /tmp/$DIR.tar \
+         && mc-exec "$LINUX_HOST" --timeout 1900 ": \"\${XDG_RUNTIME_DIR:=/run/user/\$(id -u)}\"; export XDG_RUNTIME_DIR; rm -rf /tmp/$DIR && mkdir -p /tmp/$DIR && tar -m -x -C /tmp/$DIR -f /tmp/$DIR.tar \
             && rm -f /tmp/$DIR.tar && cd /tmp/$DIR && PATH=\$HOME/.cargo/bin:\$PATH CARGO_TARGET_DIR=\$HOME/.cache/mc-check-target timeout 1800 sh -c 'cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets 2>&1'; \
             code=\$?; rm -rf /tmp/$DIR /tmp/$DIR.tar; exit \$code"
         ;;
