@@ -1,6 +1,7 @@
 //! Starting an observation waits as long as the tracer may take to start, whatever the system.
-//! The tracer here is a stand-in script, so the test needs no admin rights and runs on Linux and macOS alike.
-#![cfg(unix)]
+//! The tracer here is a stand-in script, so the test needs no admin rights and runs on Linux and macOS alike, where
+//! observation is built (on Linux, x86-64 only: elsewhere observe_start answers not_supported).
+#![cfg(any(target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
 
 mod common;
 
