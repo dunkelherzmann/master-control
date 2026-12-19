@@ -411,3 +411,5 @@ marked *found in testing*.
   - [x] Linux
 - [x] 2026-12-19 (Mac, *found in the slot waits*): **Linux checks queued for hours on the one Linux worker while the Mac's Linux VM sat idle.** `scripts/check.sh` now runs its Linux tests on whichever of the Linux worker and the Mac's Linux VM is free first; a set `MC_LINUX_HOST` pins them to one machine. The VM got Xvfb and the other packages the X11 tests use.
   - [x] Linux
+- [x] 2026-12-19 (Mac, *found in review*): **Without slot.py, a lane name left over from an outer slot run could send the Linux checks to the wrong machine.** `scripts/check.sh` now ignores it there and runs on `MC_LINUX_HOST`, else the Linux worker; with slot.py it takes only the Linux lane the pool grants.
+  - [x] Linux
