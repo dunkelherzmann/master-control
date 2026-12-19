@@ -48,10 +48,14 @@ fn lines(outcome: std::io::Result<Vec<String>>) -> Vec<String> {
 
 impl Work for Real {
     fn start(&self, role: Role, public_networks: bool) -> Vec<String> {
-        match role {
+        let mut done = match role {
             Role::Master => lines(mctl::role::start(public_networks)),
             Role::Worker => lines(mc_agent::install::install(None, public_networks)),
-        }
+        };
+        // On a Mac this app's program is also the MCP server, so what macOS gives the app, the agents get: ask for
+        // it now, while someone is here to answer.
+        done.extend(mc_agent::desktop::permissions_report(true));
+        done
     }
 
     fn cleanup(&self, role: Role) -> Vec<String> {
@@ -152,6 +156,16 @@ impl Work for Real {
         }
         if !master_installed && !worker_installed {
             lines.push(ui::Line { well: None, name: "This machine".into(), says: "isn't set up yet: choose Master or Worker".into() });
+        }
+        // On a Mac, the permissions this app (and so the MCP server) holds.
+        let report = mc_agent::desktop::permissions_report(false);
+        if !report.is_empty() {
+            let missing: Vec<&str> = report.iter().filter_map(|line| line.split_once(": missing").map(|(name, _)| name)).collect();
+            lines.push(ui::Line {
+                well: Some(missing.is_empty()),
+                name: "Permissions".into(),
+                says: if missing.is_empty() { "all given".into() } else { format!("{} missing (press Start to ask)", missing.join(", ")) },
+            });
         }
         for worker in &workers {
             let up = answers(&worker.address);

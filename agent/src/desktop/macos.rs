@@ -56,6 +56,8 @@ extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
     fn CGEventSourceSecondsSinceLastEventType(state: i32, kind: u32) -> f64;
     fn AXIsProcessTrusted() -> bool;
+    fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
     fn CGMainDisplayID() -> u32;
     fn CGDisplayBounds(display: u32) -> CgRect;
     fn CGEventCreate(source: *const c_void) -> *mut c_void;
@@ -141,6 +143,63 @@ fn holder_of(path: &str) -> String {
         Some(end) => path[..end + 4].to_string(),
         None => path.to_string(),
     }
+}
+
+/// The three permissions Master Control needs on a Mac, in order: Accessibility (input and reading windows), Screen
+/// Recording (pictures of other apps), Full Disk Access (observation's system events). Local Network has no check
+/// and no prompt of its own: macOS asks the first time a worker is reached.
+const NEEDED: [(&str, &str); 3] = [("Accessibility", "Accessibility"), ("Screen Recording", "Screen & System Audio Recording"), ("Full Disk Access", "Full Disk Access")];
+
+/// One line per permission: on, or missing and where to switch it on for `holder`.
+fn permission_lines(granted: [bool; 3], holder: &str) -> Vec<String> {
+    NEEDED
+        .iter()
+        .zip(granted)
+        .map(|((name, pane), on)| if on { format!("{name}: on") } else { format!("{name}: missing. In System Settings > Privacy & Security > {pane}, switch on {holder} (add it with + if it isn't listed)") })
+        .collect()
+}
+
+/// Whether this process may read what only Full Disk Access opens: the account's own permissions database.
+fn full_disk_access() -> bool {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    std::fs::File::open(home.join("Library/Application Support/com.apple.TCC/TCC.db")).is_ok()
+}
+
+/// What macOS has given the program answering for this process.
+pub fn granted() -> [bool; 3] {
+    let (screen, input) = permissions();
+    [input, screen, full_disk_access()]
+}
+
+/// The permissions, one line each, as `granted` finds them.
+pub fn permission_report() -> Vec<String> {
+    permission_lines(granted(), &permissions_holder())
+}
+
+/// Asks for every permission still missing: Accessibility and Screen Recording through macOS's own prompts; Full
+/// Disk Access has none, so its settings page opens with the app shown in Finder beside it, to drag into the list.
+/// Returns a line per permission.
+pub fn ask_permissions() -> Vec<String> {
+    let [input, screen, disk] = granted();
+    if !input {
+        // SAFETY: a dictionary of one constant key to an NSNumber, both alive for the call (toll-free bridged).
+        unsafe {
+            let yes: Id = msg_send![class!(NSNumber), numberWithBool: true];
+            let options: Id = msg_send![class!(NSDictionary), dictionaryWithObject: yes forKey: text("AXTrustedCheckOptionPrompt")];
+            AXIsProcessTrustedWithOptions(options as *const c_void);
+        }
+    }
+    if !screen {
+        // SAFETY: a plain call with no arguments; it shows macOS's prompt once per program.
+        unsafe { CGRequestScreenCaptureAccess() };
+    }
+    let holder = permissions_holder();
+    if !disk {
+        let quiet = std::process::Stdio::null;
+        let _ = std::process::Command::new("open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles").stdout(quiet()).stderr(quiet()).status();
+        let _ = std::process::Command::new("open").arg("-R").arg(&holder).stdout(quiet()).stderr(quiet()).status();
+    }
+    permission_lines([input, screen, disk], &holder)
 }
 
 /// What to do about the permissions macOS hasn't given: which program to switch on, and in which panes.
@@ -1623,6 +1682,17 @@ impl Reading {
 #[cfg(test)]
 mod holder_tests {
     use super::*;
+
+    #[test]
+    fn each_permission_is_reported_and_a_missing_one_says_where_to_switch_it_on() {
+        let all = permission_lines([true, true, true], "/Applications/Master Control.app");
+        assert_eq!(all, ["Accessibility: on", "Screen Recording: on", "Full Disk Access: on"]);
+        let none = permission_lines([false, false, false], "/Applications/Master Control.app");
+        assert_eq!(none.len(), 3);
+        for (line, pane) in none.iter().zip(["Accessibility", "Screen & System Audio Recording", "Full Disk Access"]) {
+            assert!(line.contains("missing") && line.contains(pane) && line.contains("/Applications/Master Control.app"), "{line}");
+        }
+    }
 
     #[test]
     fn the_holder_is_the_app_a_program_is_in_or_the_program_itself() {

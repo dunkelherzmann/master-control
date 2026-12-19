@@ -433,6 +433,18 @@ pub fn ready() -> (bool, bool, Vec<&'static str>) {
     }
 }
 
+/// On macOS, the permissions Master Control needs, one line each (on, or missing and where to switch it on); with
+/// `ask`, macOS is first asked for the missing ones. Nothing elsewhere.
+pub fn permissions_report(ask: bool) -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    return if ask { macos::ask_permissions() } else { macos::permission_report() };
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = ask;
+        Vec::new()
+    }
+}
+
 /// On macOS, with a permission missing: the program to give it to, and what to do. None elsewhere, or with nothing
 /// missing.
 pub fn permissions_advice(missing: &[&str]) -> Option<(String, String)> {
