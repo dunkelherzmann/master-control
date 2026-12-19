@@ -6,6 +6,7 @@
 #   scripts/release.sh                     build every file and tag v<version> locally
 #   scripts/release.sh --try               build and check them from a branch; no tag
 #   scripts/release.sh --publish NOTES.md  put the files already built on GitHub as a full release marked Latest
+#   scripts/release.sh --scan FILE...      the home-path check alone, on those files
 #
 # The commit is main's, pushed and clean (any clean commit with --try). Its files go to Linux and Windows through
 # Master Control (mc-exec), as scripts/check.sh sends them.
@@ -16,6 +17,26 @@ cd "$ROOT"
 [ -f scripts/hosts.env ] && . scripts/hosts.env
 LINUX_HOST="${MC_LINUX_HOST:-linux}" WINDOWS_HOST="${MC_WINDOWS_HOST:-windows}"
 VERSION="$(scripts/version.sh)"
+
+# No program may carry a home folder, an account name or the owner's name: each build remaps $HOME, cargo, rustup and
+# its source folder (RUSTFLAGS below), and this check fails on any that slips through. NAMES: the account names.
+scan() {
+    bad=0
+    for f in "$@"; do
+        set -- -e "$HOME/" -e 'Users\'
+        for n in $NAMES; do set -- "$@" -e "/home/$n/" -e "$n"; done
+        n="$(LC_ALL=C grep -a -c -i -F "$@" "$f" || true)"
+        echo "$(basename "$f"): $n home-path lines"
+        [ "$n" = 0 ] || bad=1
+    done
+    [ "$bad" = 0 ] || { echo "home paths or account names remain in the programs" >&2; exit 1; }
+}
+NAMES="$(id -un)"
+if [ "${1:-}" = "--scan" ]; then
+    shift
+    scan "$@"
+    exit
+fi
 OUT="$ROOT/dist/release-$VERSION"
 if [ "${1:-}" = "--publish" ]; then
     notes="${2:?the release notes file}"
@@ -38,15 +59,18 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 git archive HEAD >"$WORK/source.tar"
 
-# The Mac.
-macos/scripts/build.sh >/dev/null
-ditto -c -k --keepParent "dist/Master Control.app" "$OUT/Master-Control-$VERSION-macOS.zip"
+# The Mac: the broad $HOME first; a later, more specific prefix wins.
+RUSTFLAGS="--remap-path-prefix=$HOME=/home --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup --remap-path-prefix=$ROOT=/src" \
+    macos/scripts/build.sh >/dev/null
+# No AppleDouble ._ entries or other file attributes in the zip.
+ditto -c -k --norsrc --noextattr --noacl --keepParent "dist/Master Control.app" "$OUT/Master-Control-$VERSION-macOS.zip"
 
 # Linux: the one static program, which is the window, the master and the worker.
 LHOME="$(mc-exec "$LINUX_HOST" 'echo $HOME')"
 mc-exec "$LINUX_HOST" --put "$WORK/source.tar" "/tmp/$DIR.tar"
 mc-exec "$LINUX_HOST" --timeout 1800 "set -e; rm -rf /tmp/$DIR; mkdir /tmp/$DIR; tar -m -x -C /tmp/$DIR -f /tmp/$DIR.tar; rm -f /tmp/$DIR.tar; cd /tmp/$DIR
     export PATH=\$HOME/.cargo/bin:\$PATH CARGO_TARGET_DIR=\$HOME/.cache/mc-check-target MC_VERSION=$VERSION
+    export RUSTFLAGS=\"--remap-path-prefix=\$HOME=/home --remap-path-prefix=\$HOME/.cargo=/cargo --remap-path-prefix=\$HOME/.rustup=/rustup --remap-path-prefix=/tmp/$DIR=/src\"
     cargo build --release -p master-control --target x86_64-unknown-linux-musl 2>&1 || { rm -rf /tmp/$DIR; exit 1; }
     cd /; rm -rf /tmp/$DIR" >"$WORK/linux.log" || { cat "$WORK/linux.log" >&2; exit 1; }
 mc-exec "$LINUX_HOST" --get "$LHOME/.cache/mc-check-target/x86_64-unknown-linux-musl/release/master-control" "$WORK/master-control"
@@ -56,10 +80,11 @@ COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname roo
 
 # Windows.
 WTEMP="$(mc-exec "$WINDOWS_HOST" 'echo %TEMP%' | tr -d '\r\n')" WLOCAL="$(mc-exec "$WINDOWS_HOST" 'echo %LOCALAPPDATA%' | tr -d '\r\n')"
+WPROF="$(mc-exec "$WINDOWS_HOST" 'echo %USERPROFILE%' | tr -d '\r\n')"
 mc-exec "$WINDOWS_HOST" --put "$WORK/source.tar" "$WTEMP\\$DIR.tar"
 mc-exec "$WINDOWS_HOST" "(if exist %TEMP%\\$DIR rmdir /s /q %TEMP%\\$DIR) & mkdir %TEMP%\\$DIR && tar -m -x -C %TEMP%\\$DIR -f %TEMP%\\$DIR.tar && del /q %TEMP%\\$DIR.tar"
 built=0
-mc-exec "$WINDOWS_HOST" --timeout 1800 "cd /d %TEMP%\\$DIR && set CARGO_TARGET_DIR=%LOCALAPPDATA%\\mc-check-target&& set MC_VERSION=$VERSION&& call windows\\scripts\\build.cmd 2>&1" >"$WORK/windows.log" || built=$?
+mc-exec "$WINDOWS_HOST" --timeout 1800 "cd /d %TEMP%\\$DIR && set CARGO_TARGET_DIR=%LOCALAPPDATA%\\mc-check-target&& set MC_VERSION=$VERSION&& set \"RUSTFLAGS=--remap-path-prefix=$WPROF=C:\\home --remap-path-prefix=$WPROF\\.cargo=C:\\cargo --remap-path-prefix=$WPROF\\.rustup=C:\\rustup --remap-path-prefix=$WTEMP\\$DIR=C:\\src\"&& call windows\\scripts\\build.cmd 2>&1" >"$WORK/windows.log" || built=$?
 mc-exec "$WINDOWS_HOST" "cd /d %TEMP% & rmdir /s /q %TEMP%\\$DIR"
 [ "$built" = 0 ] || { cat "$WORK/windows.log" >&2; exit 1; }
 mc-exec "$WINDOWS_HOST" --get "$WLOCAL\\mc-check-target\\release\\master-control.exe" "$WORK/Master Control.exe"
@@ -75,6 +100,8 @@ says "$WORK/out/Master Control.app/Contents/MacOS/master-control"
 says "$WORK/out/master-control"
 says "$WORK/out/Master Control.exe"
 [ "$(plutil -extract CFBundleShortVersionString raw "$WORK/out/Master Control.app/Contents/Info.plist")" = "$VERSION" ] || { echo "the Mac app's Info.plist doesn't say $VERSION" >&2; exit 1; }
+NAMES="$NAMES ${LHOME##*/} ${WPROF##*\\}"
+scan "$WORK/out/Master Control.app/Contents/MacOS/"* "$WORK/out/master-control" "$WORK/out/Master Control.exe"
 python3 -c 'import sys; v = ("ProductVersion\0\0" + sys.argv[1] + "\0").encode("utf-16-le"); d = open(sys.argv[2], "rb").read(); sys.exit(v not in d and v.replace(b"n\0\0\0\0\0", b"n\0\0\0") not in d)' \
     "$VERSION" "$WORK/out/Master Control.exe" || { echo "the Windows program's details don't say $VERSION" >&2; exit 1; }
 
