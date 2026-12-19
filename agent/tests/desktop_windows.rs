@@ -670,7 +670,14 @@ fn elements_are_pressed_set_ticked_opened_and_selected_without_the_pointer() {
     assert_eq!(test.tool("expand", json!({"element": list["id"]}))["expanded"], true);
     let open = test.tool("tree", json!({"window": fixture.title}));
     let two = element(&open, "list_item", "Two");
-    test.tool("select", json!({"element": two["id"]}));
+    // Failed once in check.sh (element_gone: the path to "Two" no longer led anywhere) and not in 22 runs under load
+    // since (LP4): when it fails again, the answer shows what the list and the desktop held then.
+    let (status, said) = test.post("/v1/select", &json!({"element": two["id"]}));
+    if status != 200 {
+        let now = test.tool("tree", json!({"window": fixture.title}));
+        let windows = test.tool("windows", json!({}));
+        panic!("select failed: {said}\nthe tree before: {open}\nthe tree now: {now}\nthe windows now: {windows}");
+    }
     let list_now = test.tool("find", json!({"window": fixture.title, "role": "combo_box"}));
     assert_eq!(list_now["elements"][0]["value"], "Two", "{list_now}");
     assert_eq!(test.tool("expand", json!({"element": list_now["elements"][0]["id"], "expanded": false}))["expanded"], false);
