@@ -203,10 +203,9 @@ fn main() -> ExitCode {
     match arguments.first().map(String::as_str) {
         Some("agent") => return mc_agent::cli::run(arguments.split_off(1)),
         Some("master") => return mctl::cli::run(arguments.split_off(1)),
-        // The recorder of an observation session, when the program that asked for it is this one.
-        Some("observe-run") => return mc_agent::cli::run(arguments),
-        // The machine's one reader of the system's events on macOS, which observation sessions start.
-        Some("observe-events") => return mc_agent::cli::run(arguments),
+        // A helper the agent or master inside this program starts (an observation's recorder, the Mac's reader of
+        // system events, a listening): this program is also the MCP server agents start on a Mac.
+        Some(helper) if mc_agent::cli::is_helper(helper) => return mc_agent::cli::run(arguments),
         // A picture of one screen as the window draws it, for the design folder and for checking a change by eye.
         Some("picture") => {
             let (Some(screen), Some(file)) = (arguments.get(1), arguments.get(2)) else {

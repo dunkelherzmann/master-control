@@ -238,8 +238,36 @@ fn is_ours(line: &str) -> bool {
     [format!("[mcp_servers.{NAME}"), format!("[mcp_servers.\"{NAME}\""), format!("[mcp_servers.'{NAME}'")].iter().any(|start| header.strip_prefix(start.as_str()).is_some_and(|rest| rest.starts_with(']') || rest.starts_with('.')))
 }
 
-/// Codex's settings without Master Control's table, and with it again at the end when a program is given.
-fn toml_with(text: &str, program: Option<&Path>) -> String {
+/// How an agent starts Master Control's MCP server.
+pub struct Server {
+    pub command: PathBuf,
+    pub args: Vec<&'static str>,
+}
+
+impl Server {
+    /// The app's own program (`master mcp`) when there is one, otherwise the master (`mcp`). macOS gives Local
+    /// Network, Accessibility and Screen Recording to the program that answers for a process, and the Claude app
+    /// makes each server it starts answer for itself: the app's program carries the app's grants, the launcher
+    /// gets no Local Network at all.
+    pub fn of(program: &Path, app: Option<&Path>) -> Server {
+        match app {
+            Some(app) => Server { command: app.to_path_buf(), args: vec!["master", "mcp"] },
+            None => Server { command: program.to_path_buf(), args: vec!["mcp"] },
+        }
+    }
+
+    fn shown(&self) -> String {
+        format!("{} with the argument{} {}", self.command.display(), if self.args.len() == 1 { "" } else { "s" }, self.args.join(" "))
+    }
+}
+
+/// The Mac app's program in `folder` (`/Applications`), when it is installed there.
+pub fn installed_app(folder: &Path) -> Option<PathBuf> {
+    Some(folder.join("Master Control.app").join("Contents").join("MacOS").join("master-control")).filter(|program| program.is_file())
+}
+
+/// Codex's settings without Master Control's table, and with it again at the end when a server is given.
+fn toml_with(text: &str, server: Option<&Server>) -> String {
     let mut kept: Vec<&str> = Vec::new();
     let mut skipping = false;
     for line in text.lines() {
@@ -257,31 +285,32 @@ fn toml_with(text: &str, program: Option<&Path>) -> String {
     if !text.is_empty() {
         text.push('\n');
     }
-    if let Some(program) = program {
-        let program = program.to_string_lossy();
+    if let Some(server) = server {
+        let program = server.command.to_string_lossy();
         // In single quotes a path is taken as it is, backslashes and all; only one that has such a quote in it
         // needs the other kind.
         let quoted = if program.contains('\'') { format!("\"{}\"", program.replace('\\', "\\\\").replace('"', "\\\"")) } else { format!("'{program}'") };
         if !text.is_empty() {
             text.push('\n');
         }
-        text.push_str(&format!("[mcp_servers.{NAME}]\ncommand = {quoted}\nargs = [\"mcp\"]\n"));
+        let args = server.args.iter().map(|arg| format!("\"{arg}\"")).collect::<Vec<_>>().join(", ");
+        text.push_str(&format!("[mcp_servers.{NAME}]\ncommand = {quoted}\nargs = [{args}]\n"));
     }
     text
 }
 
-fn set_toml(path: &Path, program: Option<&Path>) -> Result<bool, String> {
+fn set_toml(path: &Path, server: Option<&Server>) -> Result<bool, String> {
     let before = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            if program.is_none() {
+            if server.is_none() {
                 return Ok(false);
             }
             String::new()
         }
         Err(error) => return Err(format!("{} couldn't be read: {error}", path.display())),
     };
-    let after = toml_with(&before, program);
+    let after = toml_with(&before, server);
     if after == before {
         return Ok(false);
     }
@@ -329,8 +358,12 @@ fn ran(program: &Path, args: &[&str]) -> bool {
     Command::new(program).args(args).stdin(std::process::Stdio::null()).output().is_ok_and(|output| output.status.success())
 }
 
-/// Gives every agent found here Master Control, run as `program mcp`. Returns what it did, line by line.
+/// Gives every agent found here Master Control: on a Mac with the app installed its program as `master mcp`,
+/// otherwise `program mcp`. Returns what it did, line by line.
 pub fn register(places: &Places, program: &Path) -> Vec<String> {
+    let app = if cfg!(target_os = "macos") && places.system { installed_app(Path::new("/Applications")) } else { None };
+    let server = Server::of(program, app.as_deref());
+    let command_text = server.command.to_string_lossy().into_owned();
     let mut done = Vec::new();
     let mut absent = Vec::new();
     for agent in agents(places) {
@@ -342,7 +375,9 @@ pub fn register(places: &Places, program: &Path) -> Vec<String> {
         if let Some(command) = &agent.command {
             // Taken out first, so an entry that points somewhere else is replaced.
             ran(command, &["mcp", "remove", NAME, "-s", "user"]);
-            if ran(command, &["mcp", "add", "-s", "user", NAME, "--", &program.to_string_lossy(), "mcp"]) {
+            let mut add = vec!["mcp", "add", "-s", "user", NAME, "--", command_text.as_str()];
+            add.extend(&server.args);
+            if ran(command, &add) {
                 done.push(format!("{}: registered (through {})", agent.name, places.shown(command)));
                 continue;
             }
@@ -350,13 +385,13 @@ pub fn register(places: &Places, program: &Path) -> Vec<String> {
         for list in &agent.lists {
             let outcome = match list {
                 List::Json { path, key, typed } => {
-                    let mut entry = json!({ "command": program.to_string_lossy(), "args": ["mcp"] });
+                    let mut entry = json!({ "command": command_text, "args": server.args });
                     if *typed {
-                        entry = json!({ "type": "stdio", "command": program.to_string_lossy(), "args": ["mcp"], "env": {} });
+                        entry = json!({ "type": "stdio", "command": command_text, "args": server.args, "env": {} });
                     }
                     set_json(path, key, Some(entry))
                 }
-                List::Toml { path } => set_toml(path, Some(program)),
+                List::Toml { path } => set_toml(path, Some(&server)),
             };
             // The Claude app keeps its settings in memory while it is open and writes them back, without what was
             // added behind its back (seen 2026-11-11: the entry was gone half an hour later).
@@ -366,7 +401,7 @@ pub fn register(places: &Places, program: &Path) -> Vec<String> {
             }
             done.push(match outcome {
                 Ok(_) => format!("{}: registered in {}", agent.name, places.shown(list.path())),
-                Err(why) => format!("{}: could NOT be registered: {why}. Add it there by hand: the command is {} with the one argument mcp", agent.name, program.display()),
+                Err(why) => format!("{}: could NOT be registered: {why}. Add it there by hand: the command is {}", agent.name, server.shown()),
             });
         }
     }
@@ -376,7 +411,7 @@ pub fn register(places: &Places, program: &Path) -> Vec<String> {
     if !absent.is_empty() {
         done.push(format!("Not found on this machine: {}.", absent.join(", ")));
     }
-    done.push(format!("Any other agent that speaks MCP: add a server that runs {} with the one argument mcp.", program.display()));
+    done.push(format!("Any other agent that speaks MCP: add a server that runs {}.", server.shown()));
     done.push(format!("A guide for the agents themselves is at {} (and from `mctl guide`, and the `guide` tool).", program.with_file_name(GUIDE_FILE).display()));
     done
 }
@@ -410,15 +445,15 @@ mod tests {
     #[test]
     fn codex_settings_gain_and_lose_only_the_one_table() {
         let before = "model = \"gpt\"\n\n[mcp_servers.node_repl]\nargs = []\ncommand = \"/x/node_repl\"\n\n[mcp_servers.node_repl.env]\nA = \"1\"\n";
-        let with = toml_with(before, Some(Path::new("/opt/mc/mctl")));
+        let with = toml_with(before, Some(&Server::of(Path::new("/opt/mc/mctl"), None)));
         assert_eq!(with, format!("{before}\n[mcp_servers.master-control]\ncommand = '/opt/mc/mctl'\nargs = [\"mcp\"]\n"));
-        assert_eq!(toml_with(&with, Some(Path::new("/opt/mc/mctl"))), with, "again changes nothing");
+        assert_eq!(toml_with(&with, Some(&Server::of(Path::new("/opt/mc/mctl"), None))), with, "again changes nothing");
         assert_eq!(toml_with(&with, None), before, "and out again leaves what was there");
         // An entry someone wrote by hand, with a table of its own under it and another server after it.
         let by_hand = "[mcp_servers.\"master-control\"]\ncommand = \"old\"\n[mcp_servers.\"master-control\".env]\nX = \"1\"\n[mcp_servers.master-control-two]\ncommand = \"other\"\n";
         assert_eq!(toml_with(by_hand, None), "[mcp_servers.master-control-two]\ncommand = \"other\"\n", "a server whose name only starts the same is someone else's");
-        assert_eq!(toml_with("", Some(Path::new("C:\\Program Files\\mc\\mctl.exe"))), "[mcp_servers.master-control]\ncommand = 'C:\\Program Files\\mc\\mctl.exe'\nargs = [\"mcp\"]\n");
-        assert!(toml_with("", Some(Path::new("/it's/mctl"))).contains("command = \"/it's/mctl\""));
+        assert_eq!(toml_with("", Some(&Server::of(Path::new("C:\\Program Files\\mc\\mctl.exe"), None))), "[mcp_servers.master-control]\ncommand = 'C:\\Program Files\\mc\\mctl.exe'\nargs = [\"mcp\"]\n");
+        assert!(toml_with("", Some(&Server::of(Path::new("/it's/mctl"), None))).contains("command = \"/it's/mctl\""));
     }
 
     #[test]

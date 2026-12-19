@@ -189,6 +189,14 @@ fn fail(message: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
+/// The commands the agent starts its own program with, for a helper process. A program that holds the agent inside
+/// it (the app) hands these to `run` rather than taking them for its own.
+pub const HELPERS: [&str; 3] = ["observe-run", "observe-events", "listen-run"];
+
+pub fn is_helper(command: &str) -> bool {
+    HELPERS.contains(&command)
+}
+
 #[cfg(test)]
 mod helper_tests {
     #[test]
