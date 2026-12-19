@@ -54,8 +54,11 @@ phase() {
             && cargo test --workspace 2>&1 && cargo clippy --workspace --all-targets 2>&1
         ;;
     linux)
-        # In a pooled run the slot names the lane it granted; pinned or without slot.py, LINUX_HOST stands.
-        [ "$LINUX_SLOT" = "linux|linux-vm" ] && [ -n "${SLOT_LANE:-}" ] && LINUX_HOST="$SLOT_LANE"
+        # In a pooled run the slot names the lane it granted; pinned or without slot.py, LINUX_HOST stands
+        # (in_slot clears a SLOT_LANE left over from an outer slot run, and only a Linux lane is taken).
+        if [ "$LINUX_SLOT" = "linux|linux-vm" ]; then
+            case "${SLOT_LANE:-}" in linux | linux-vm) LINUX_HOST="$SLOT_LANE" ;; esac
+        fi
         echo "check.sh: Linux run on $LINUX_HOST"
         # linux-vm's agent runs without XDG_RUNTIME_DIR, so the listening tests' pw-cli found no PipeWire there: the
         # user's runtime folder (its lingering session's) is set when missing.
@@ -91,6 +94,7 @@ in_slot() {
         # shellcheck disable=SC2086
         DIR="$DIR" TAR="$TAR" python3 "$SLOT" run "$res" $gb --who "check.sh master-control $COMMIT" -- sh "$ROOT/scripts/check.sh" --phase "$1"
     else
+        unset SLOT_LANE
         phase "$1"
     fi
 }

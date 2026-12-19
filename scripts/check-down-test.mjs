@@ -39,7 +39,7 @@ echo "ok 1 - stub"
 exit 0
 `;
 
-function check(machines, { down = "", failHost = "", pin = "" } = {}) {
+function check(machines, { down = "", failHost = "", pin = "", noSlot = false, lane = "" } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "check-down-test-"));
     try {
         const repo = path.join(dir, "repo"), home = path.join(dir, "home"), log = path.join(dir, "log");
@@ -49,13 +49,14 @@ function check(machines, { down = "", failHost = "", pin = "" } = {}) {
         }
         write(path.join(repo, "scripts/mc-exec"), mcExec);
         write(path.join(repo, ".gitignore"), ".build/\n");
-        write(path.join(home, ".agents/library/owner-preferences/scripts/slot.py"), slot);
+        if (!noSlot) write(path.join(home, ".agents/library/owner-preferences/scripts/slot.py"), slot);
         const git = (...args) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-C", repo, ...args]);
         spawnSync("git", ["init", "-q", "-b", "main", repo]);
         git("add", "."); git("commit", "-qm", "base");
         const env = { ...process.env, HOME: home, PATH: `${path.join(repo, "scripts")}:${process.env.PATH}`, LOG: log, STUB_DOWN: down, FAIL_HOST: failHost };
         for (const name of Object.keys(env)) if (/(^|_)(LINUX|WINDOWS)_HOST$|^SLOT_/.test(name)) delete env[name];
         if (pin) env.MC_LINUX_HOST = pin;
+        if (lane) env.SLOT_LANE = lane;
         const run = spawnSync("sh", [path.join(repo, "scripts/check.sh"), ...machines], { encoding: "utf8", env, cwd: repo });
         let calls = [];
         try { calls = [...new Set(fs.readFileSync(log, "utf8").trim().split("\n"))].sort(); } catch {}
@@ -125,4 +126,22 @@ test("Windows down with -w: skipped, and nothing is owed for a working tree", ()
     assert.match(r.out, /^linux: passed/m);
     assert.match(r.out, /^windows: skipped \(down\), working tree: nothing owed$/m);
     assert.deepEqual(r.calls, ["mc-exec linux"]);
+});
+
+test("Without slot.py, a lane left over from an outer slot run does not steer Linux", () => {
+    const r = check(["linux"], { noSlot: true, lane: "mac" });
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(r.calls, ["mc-exec linux"]);
+});
+
+test("Without slot.py, a stale linux-vm lane does not steer Linux either: MC_LINUX_HOST or linux stands", () => {
+    const r = check(["linux"], { noSlot: true, lane: "linux-vm" });
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(r.calls, ["mc-exec linux"]);
+});
+
+test("With slot.py, an outer lane in the environment is replaced by the lane the pool grants", () => {
+    const r = check(["linux"], { lane: "mac", down: "linux" });
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(r.calls, ["mc-exec linux-vm"]);
 });
