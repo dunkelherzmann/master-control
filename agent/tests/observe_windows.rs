@@ -286,7 +286,11 @@ fn a_stop_ends_what_the_target_started_before_its_events_arrive() {
     }
     let began = Instant::now();
     let verdict = s.test.tool("observe_stop", json!({"session": session}));
-    assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+    // What this guards is that the stop doesn't wait for the child's own end (60 s): such a stop runs into
+    // `observe_stop`'s 15 s, which kills the tracer and answers "lost". A stop that works still waits for the
+    // children's end events, which come seconds late on a busy machine, then 1.5 s of quiet: 10.15 s while Windows
+    // built (LP3), so the limit is observe_stop's own, not a guess at how loaded the machine is.
+    assert!(began.elapsed() < Duration::from_secs(15), "{:?}", began.elapsed());
     assert_eq!((&verdict["state"], &verdict["verdict"]), (&json!("stopped"), &json!("ok")), "{verdict}");
     let children: Vec<u64> = s.events(session, json!({"class": "process", "op": "exec"})).iter().map(|event| event["pid"].as_u64().unwrap()).filter(|pid| Some(*pid) != verdict["pid"].as_u64()).collect();
     for pid in children {
