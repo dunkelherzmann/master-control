@@ -38,6 +38,8 @@ struct WorkerReport {
     lines: Vec<String>,
     read: Option<Instant>,
     reading: bool,
+    /// Counts the readings Start made, so a background reading begun before one doesn't overwrite what it found.
+    generation: u64,
 }
 
 /// How long the worker's permission lines are kept before they are asked again. Its status runs `sudo -n` on Linux,
@@ -61,15 +63,18 @@ impl Real {
         }
         if !report.reading && report.read.is_none_or(|read| read.elapsed() > WORKER_REPORT_KEPT) {
             report.reading = true;
+            let generation = report.generation;
             let shared = Arc::clone(&self.worker);
             std::thread::spawn(move || {
                 let status = mc_agent::install::worker_status(&mc_agent::default_home(), Duration::from_secs(5));
                 let mut report = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                if let Some(status) = status {
-                    report.lines = mc_agent::install::status_permissions(&status);
-                }
-                report.read = Some(Instant::now());
                 report.reading = false;
+                if report.generation != generation {
+                    return;
+                }
+                // A worker that doesn't answer says nothing: what it said before may no longer be so.
+                report.lines = status.map(|status| mc_agent::install::status_permissions(&status)).unwrap_or_default();
+                report.read = Some(Instant::now());
             });
         }
         report.lines.clone()
@@ -84,6 +89,7 @@ impl Real {
                 let mut report = self.worker.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 report.lines = lines.clone();
                 report.read = Some(Instant::now());
+                report.generation += 1;
                 return lines;
             }
             if Instant::now() >= until {

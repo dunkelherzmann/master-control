@@ -660,8 +660,9 @@ pub fn permission_lines(os: &str, granted: &Granted) -> Vec<String> {
     match os {
         "linux" => {
             lines.push(match (granted.desktop, granted.gnome_extension) {
-                (true, Some(_)) => on("Screen and input", "GNOME Shell, through Master Control's extension"),
-                (true, None) => on("Screen and input", granted.session),
+                // On X11 the worker draws and types without the extension, loaded or not.
+                (true, Some(true)) if granted.session == "wayland" => on("Screen and input", "GNOME Shell, through Master Control's extension"),
+                (true, _) => on("Screen and input", granted.session),
                 (false, Some(false)) => format!(
                     "Screen and input: missing. GNOME Shell hasn't loaded Master Control's extension: sign out and in again ({START} first if it never ran here)"
                 ),
@@ -690,7 +691,11 @@ pub fn permission_lines(os: &str, granted: &Granted) -> Vec<String> {
                     "Firewall rule",
                     "private networks only: on a network Windows marks Public the master can't reach this worker; Start with public networks allowed covers it",
                 )),
-                Some(_) => lines.push(format!("Firewall rule: missing. The master can't reach this worker: run the Master Control app as administrator and {}: it adds the rule \"{FIREWALL_RULE}\"", lowercase_start(START))),
+                Some(Some((false, false))) => lines.push(format!(
+                    "Firewall rule: missing. The rule \"{FIREWALL_RULE}\" covers neither private nor public networks, so the master can't reach this worker: run the Master Control app as administrator and {}: it puts the rule in place again",
+                    lowercase_start(START)
+                )),
+                Some(None) => lines.push(format!("Firewall rule: missing. The master can't reach this worker: run the Master Control app as administrator and {}: it adds the rule \"{FIREWALL_RULE}\"", lowercase_start(START))),
                 None => {}
             }
         }
@@ -841,6 +846,8 @@ mod tests {
         assert!(lines[2].starts_with("System password dialogs: missing. Press Start") && lines[2].contains("polkit rule"), "{lines:?}");
         let x11 = Granted { desktop: true, session: "x11", gnome_extension: None, dialogs: None, ..all.clone() };
         assert_eq!(permission_lines("linux", &x11), ["Screen and input: on (x11)", "Admin rights without a password: on (sudo)"], "no polkit, no line");
+        let gnome_x11 = Granted { desktop: true, session: "x11", gnome_extension: Some(false), dialogs: None, ..all.clone() };
+        assert_eq!(permission_lines("linux", &gnome_x11)[0], "Screen and input: on (x11)", "GNOME on X11 needs no extension");
         let no_desktop = Granted { desktop: false, session: "none", gnome_extension: None, ..all };
         assert!(permission_lines("linux", &no_desktop)[0].starts_with("Screen and input: missing. The worker reaches no desktop"));
     }
@@ -854,6 +861,8 @@ mod tests {
         let none = permission_lines("windows", &Granted { admin: false, firewall: Some(None), ..all.clone() });
         assert!(none[0].starts_with("Highest privileges: missing.") && none[0].contains("as administrator and press Start"), "{none:?}");
         assert!(none[1].starts_with("Firewall rule: missing.") && none[1].contains("\"Master Control worker\""), "{none:?}");
+        let domain = permission_lines("windows", &Granted { firewall: Some(Some((false, false))), ..all.clone() });
+        assert!(domain[1].starts_with("Firewall rule: missing. The rule \"Master Control worker\" covers neither") && domain[1].contains("in place again"), "{domain:?}");
         assert_eq!(permission_lines("windows", &Granted { firewall: None, ..all }).len(), 1, "a rule that couldn't be read isn't reported");
         assert!(permission_lines("macos", &Granted::default()).is_empty() && permission_lines("freebsd", &Granted::default()).is_empty());
     }
