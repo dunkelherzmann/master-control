@@ -21,12 +21,78 @@ mod window;
 mod window;
 
 use std::process::ExitCode;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use ui::{Role, Showing, Status, Work};
 
-struct Real;
+/// The app's work, done for real.
+#[derive(Default)]
+struct Real {
+    /// What the worker running on this machine last said of its permissions.
+    worker: Arc<Mutex<WorkerReport>>,
+}
+
+#[derive(Default)]
+struct WorkerReport {
+    lines: Vec<String>,
+    read: Option<Instant>,
+    reading: bool,
+}
+
+/// How long the worker's permission lines are kept before they are asked again. Its status runs `sudo -n` on Linux,
+/// which writes to the system's log each time: not every second the window is open.
+const WORKER_REPORT_KEPT: Duration = Duration::from_secs(300);
+
+/// A line for the list from permission lines ("NAME: on", "NAME: missing. ...").
+fn permissions_line(name: &str, report: &[String], ask: &str) -> ui::Line {
+    let missing: Vec<&str> = report.iter().filter_map(|line| line.split_once(": missing").map(|(name, _)| name)).collect();
+    ui::Line { well: Some(missing.is_empty()), name: name.into(), says: if missing.is_empty() { "all given".into() } else { format!("{} missing ({ask})", missing.join(", ")) } }
+}
+
+impl Real {
+    /// The running worker's permission lines as last read, asked again in the background when they are older than
+    /// `WORKER_REPORT_KEPT`; nothing while no worker runs.
+    fn worker_permissions(&self, running: bool) -> Vec<String> {
+        let mut report = self.worker.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !running {
+            *report = WorkerReport::default();
+            return Vec::new();
+        }
+        if !report.reading && report.read.is_none_or(|read| read.elapsed() > WORKER_REPORT_KEPT) {
+            report.reading = true;
+            let shared = Arc::clone(&self.worker);
+            std::thread::spawn(move || {
+                let status = mc_agent::install::worker_status(&mc_agent::default_home(), Duration::from_secs(5));
+                let mut report = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                if let Some(status) = status {
+                    report.lines = mc_agent::install::status_permissions(&status);
+                }
+                report.read = Some(Instant::now());
+                report.reading = false;
+            });
+        }
+        report.lines.clone()
+    }
+
+    /// The new worker's permission lines, once it answers (it was just started): asked for up to `wait`.
+    fn new_worker_permissions(&self, wait: Duration) -> Vec<String> {
+        let until = Instant::now() + wait;
+        loop {
+            if let Some(status) = mc_agent::install::worker_status(&mc_agent::default_home(), Duration::from_secs(5)) {
+                let lines = mc_agent::install::status_permissions(&status);
+                let mut report = self.worker.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                report.lines = lines.clone();
+                report.read = Some(Instant::now());
+                return lines;
+            }
+            if Instant::now() >= until {
+                return vec!["The worker didn't answer yet: its permissions show in the list once it does.".into()];
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+}
 
 struct Code(mctl::pairing::Window);
 
@@ -48,14 +114,24 @@ fn lines(outcome: std::io::Result<Vec<String>>) -> Vec<String> {
 
 impl Work for Real {
     fn start(&self, role: Role, public_networks: bool) -> Vec<String> {
-        let mut done = match role {
-            Role::Master => lines(mctl::role::start(public_networks)),
-            Role::Worker => lines(mc_agent::install::install(None, public_networks)),
-        };
-        // On a Mac this app's program is also the MCP server, so what macOS gives the app, the agents get: ask for
-        // it now, while someone is here to answer.
-        done.extend(mc_agent::desktop::permissions_report(true));
-        done
+        match role {
+            Role::Master => {
+                let mut done = lines(mctl::role::start(public_networks));
+                // On a Mac this app's program is also the master's MCP server, so what macOS gives the app, the
+                // agents get: ask for it now, while someone is here to answer. A worker is another program
+                // (mc-agent), which answers for its own permissions below.
+                done.extend(mc_agent::desktop::permissions_report(true));
+                done
+            }
+            Role::Worker => match mc_agent::install::install(None, public_networks) {
+                // What the new worker has, and what to do about what it lacks, as it says itself.
+                Ok(mut done) => {
+                    done.extend(self.new_worker_permissions(Duration::from_secs(10)));
+                    done
+                }
+                Err(error) => lines(Err(error)),
+            },
+        }
     }
 
     fn cleanup(&self, role: Role) -> Vec<String> {
@@ -157,15 +233,15 @@ impl Work for Real {
         if !master_installed && !worker_installed {
             lines.push(ui::Line { well: None, name: "This machine".into(), says: "isn't set up yet: choose Master or Worker".into() });
         }
-        // On a Mac, the permissions this app (and so the MCP server) holds.
-        let report = mc_agent::desktop::permissions_report(false);
+        // On a Mac master, the permissions this app (and so the MCP server) holds.
+        let report = if master_installed { mc_agent::desktop::permissions_report(false) } else { Vec::new() };
         if !report.is_empty() {
-            let missing: Vec<&str> = report.iter().filter_map(|line| line.split_once(": missing").map(|(name, _)| name)).collect();
-            lines.push(ui::Line {
-                well: Some(missing.is_empty()),
-                name: "Permissions".into(),
-                says: if missing.is_empty() { "all given".into() } else { format!("{} missing (press Start to ask)", missing.join(", ")) },
-            });
+            lines.push(permissions_line("Permissions", &report, "press Start to ask"));
+        }
+        // A worker's, as the running worker says (it runs as another program, with rights of its own).
+        let worker_report = self.worker_permissions(running);
+        if !worker_report.is_empty() {
+            lines.push(permissions_line(if report.is_empty() { "Permissions" } else { "Worker's permissions" }, &worker_report, "Start lists what to do"));
         }
         for worker in &workers {
             let up = answers(&worker.address);
@@ -226,7 +302,7 @@ fn main() -> ExitCode {
                 eprintln!("master-control picture choose|master|worker|about FILE.png");
                 return ExitCode::from(2);
             };
-            let mut app = ui::App::new(Arc::new(Real), 2.0);
+            let mut app = ui::App::new(Arc::new(Real::default()), 2.0);
             app.set_version("0.2");
             app.set_identity("this-machine.local", "macOS 27.2 · 00:11:22:33:44:55");
             // A stand-in for what is going on, unless the real thing is asked for.
@@ -281,7 +357,7 @@ fn main() -> ExitCode {
     }
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
-        match window::run(Arc::new(Real)) {
+        match window::run(Arc::new(Real::default())) {
             Ok(()) => ExitCode::SUCCESS,
             Err(problem) => {
                 eprintln!("master-control: {problem}");
@@ -291,7 +367,7 @@ fn main() -> ExitCode {
     }
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
-        let _ = ui::App::new(Arc::new(Real), 1.0).size();
+        let _ = ui::App::new(Arc::new(Real::default()), 1.0).size();
         eprintln!("master-control: the window isn't built for this system yet. Use `master-control master …` and `master-control agent …`.");
         ExitCode::from(1)
     }

@@ -197,6 +197,15 @@ fn status_describes_the_machine() {
     assert_eq!(status["os"], std::env::consts::OS);
     assert_eq!(status["pid"], std::process::id());
     assert!(status["elevated"].is_boolean());
+    // Each permission the worker needs here, one line each, on or missing: the app lists them.
+    let permissions: Vec<&str> = status["permissions"].as_array().unwrap().iter().map(|line| line.as_str().unwrap()).collect();
+    let names: Vec<&str> = permissions.iter().map(|line| line.split_once(": ").unwrap().0).collect();
+    let expected: &[&str] = match std::env::consts::OS {
+        "linux" => &["Screen and input", "Admin rights without a password"],
+        "windows" => &["Highest privileges"],
+        _ => &["Accessibility", "Screen Recording", "Full Disk Access"],
+    };
+    assert!(expected.iter().all(|name| names.contains(name)), "{permissions:?}");
     let identity = &status["identity"];
     assert_eq!(identity["id"].as_str().unwrap(), format!("{}|{}|{}", identity["hostname"].as_str().unwrap().to_lowercase(), identity["os_release"].as_str().unwrap(), identity["mac"].as_str().unwrap()));
     assert_eq!(identity["mac"].as_str().unwrap().len(), 17, "a hardware address: {identity}");

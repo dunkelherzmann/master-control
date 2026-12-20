@@ -144,6 +144,18 @@ any copy still signed ad hoc (`mac-signing.sh check`). On macOS positions are in
 display has more pixels than points, which the tools account for; on Windows the agent
 starts at sign-in with highest privileges; on Linux the helper gets root.
 
+A worker says what it has in `status`'s `permissions`, a line per permission, on or missing and what to do: on Linux
+screen and input (on GNOME Wayland, through Master Control's extension, which the shell loads at sign-in), admin
+rights without a password (Start's sudo rule) and the system's password dialogs (Start's polkit rule, where there is
+polkit); on Windows highest privileges (the task) and the firewall rule with the networks it covers (read from
+`Get-NetFirewallRule`'s profiles, at most once a minute); on macOS the worker's own program's Accessibility, Screen
+Recording and Full Disk Access. The app reads them from the running worker, never from its own process (on Windows
+the app isn't elevated; on a Mac the worker is another program), over the loopback API with the worker's token, at
+most every five minutes, since the sudo check writes to Linux's log each time, and shows them as a Permissions line;
+Start as Worker lists them once the new worker answers. On a Mac the app asks for and reports its own permissions in
+the Master role only, and opens Full Disk Access's settings page the first time it is missing, not at every Start
+(a mark in the agent's folder, removed by Cleanup).
+
 ### 3.4 Asking before taking over
 
 A machine may have a person working at it. Before a tool uses the real pointer or keyboard or brings a window

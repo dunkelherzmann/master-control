@@ -73,6 +73,9 @@ no `machine` argument.
    what the user still has to allow (on macOS: Screen Recording, Accessibility), with `permissions_for`, the program
    to give them to, and `permissions_advice`, where. Tell the user that line as it is: macOS asks about the program
    that started the server, not always the server itself.
+   `permissions` lists each permission the worker needs on its system, one line each, on or missing and what to
+   do (Linux: screen and input, admin rights, the system's password dialogs; Windows: highest privileges, the
+   firewall rule; macOS: Accessibility, Screen Recording, Full Disk Access).
 
 ## The tools
 

@@ -630,6 +630,152 @@ pub fn uninstall() -> io::Result<Vec<String>> {
     Ok(done)
 }
 
+// ------------------------------------------------------------------------------------------------ the worker's permissions
+
+/// What a worker has on this machine that its permissions depend on, read by [`permissions`].
+#[derive(Clone, Debug, Default)]
+pub struct Granted {
+    /// Pictures and input work.
+    pub desktop: bool,
+    /// The desktop session: x11, wayland, windows, macos or none (`platform::session`).
+    pub session: &'static str,
+    /// Linux: GNOME Shell runs in the session, and whether it has loaded Master Control's extension.
+    pub gnome_extension: Option<bool>,
+    /// Commands run as root or admin without a password (Windows: the worker runs elevated, from its task).
+    pub admin: bool,
+    /// Linux: the system's own password dialogs (polkit) let the user through; None where there is no polkit.
+    pub dialogs: Option<bool>,
+    /// Windows: the firewall rule's networks (private, public); Some(None) when there is no rule, None when it
+    /// couldn't be read.
+    pub firewall: Option<Option<(bool, bool)>>,
+}
+
+const START: &str = "Press Start in the Master Control app (Worker)";
+
+/// One line per permission the worker needs on `os` (as `std::env::consts::OS` names it): "NAME: on", or "NAME:
+/// missing. What to do". macOS's lines come from its own report, not from here.
+pub fn permission_lines(os: &str, granted: &Granted) -> Vec<String> {
+    let mut lines = Vec::new();
+    let on = |name: &str, detail: &str| if detail.is_empty() { format!("{name}: on") } else { format!("{name}: on ({detail})") };
+    match os {
+        "linux" => {
+            lines.push(match (granted.desktop, granted.gnome_extension) {
+                (true, Some(_)) => on("Screen and input", "GNOME Shell, through Master Control's extension"),
+                (true, None) => on("Screen and input", granted.session),
+                (false, Some(false)) => format!(
+                    "Screen and input: missing. GNOME Shell hasn't loaded Master Control's extension: sign out and in again ({START} first if it never ran here)"
+                ),
+                (false, _) => "Screen and input: missing. The worker reaches no desktop: it starts with the graphical session, so sign in to the desktop (on Wayland, GNOME Shell only)".into(),
+            });
+            lines.push(if granted.admin {
+                on("Admin rights without a password", "sudo")
+            } else {
+                format!("Admin rights without a password: missing. {START}: it adds a sudo rule, asking for your password once")
+            });
+            match granted.dialogs {
+                Some(true) => lines.push(on("System password dialogs", "polkit lets this user through")),
+                Some(false) => lines.push(format!("System password dialogs: missing. {START}: it adds a polkit rule, asking for your password once")),
+                None => {}
+            }
+        }
+        "windows" => {
+            lines.push(if granted.admin {
+                on("Highest privileges", &format!("the task \"{TASK}\""))
+            } else {
+                format!("Highest privileges: missing. The worker runs without admin rights: run the Master Control app as administrator and {}", lowercase_start(START))
+            });
+            match granted.firewall {
+                Some(Some((_, true))) => lines.push(on("Firewall rule", "private and public networks")),
+                Some(Some((true, false))) => lines.push(on(
+                    "Firewall rule",
+                    "private networks only: on a network Windows marks Public the master can't reach this worker; Start with public networks allowed covers it",
+                )),
+                Some(_) => lines.push(format!("Firewall rule: missing. The master can't reach this worker: run the Master Control app as administrator and {}: it adds the rule \"{FIREWALL_RULE}\"", lowercase_start(START))),
+                None => {}
+            }
+        }
+        _ => {}
+    }
+    lines
+}
+
+fn lowercase_start(text: &str) -> String {
+    let mut characters = text.chars();
+    characters.next().map(|first| first.to_lowercase().chain(characters).collect()).unwrap_or_default()
+}
+
+/// The worker's permissions on this machine, one line each (see [`permission_lines`]); `desktop` and `admin` as
+/// `status` already found them. On macOS the lines of the worker's own program.
+pub fn permissions(desktop: bool, admin: bool) -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (desktop, admin);
+        crate::desktop::permissions_report(false)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        #[cfg(target_os = "linux")]
+        let gnome_extension = crate::desktop::gnome::shell_runs().then(|| crate::desktop::gnome::loaded_api().is_some());
+        #[cfg(not(target_os = "linux"))]
+        let gnome_extension = None;
+        let granted = Granted { desktop, session: crate::platform::session(), gnome_extension, admin, dialogs: dialogs_without_password(), firewall: firewall_networks() };
+        permission_lines(std::env::consts::OS, &granted)
+    }
+}
+
+/// Windows: the networks the worker's firewall rule covers, as PowerShell's `Get-NetFirewallRule` names them (its
+/// profile names aren't translated, netsh's text is), read at most once a minute: PowerShell takes about a second to
+/// start. None elsewhere, or when it can't be read.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn firewall_networks() -> Option<Option<(bool, bool)>> {
+    #[cfg(windows)]
+    {
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+        static LAST: Mutex<Option<(Instant, Option<Option<(bool, bool)>>)>> = Mutex::new(None);
+        let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((when, networks)) = *last {
+            if when.elapsed() < Duration::from_secs(60) {
+                return networks;
+            }
+        }
+        let script = format!("$rule = Get-NetFirewallRule -DisplayName '{FIREWALL_RULE}' -ErrorAction SilentlyContinue; if ($rule) {{ 'rule:' + (($rule | ForEach-Object {{ $_.Profile.ToString() }}) -join ',') }} else {{ 'none' }}");
+        let output = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).stdin(std::process::Stdio::null()).output().ok().filter(|output| output.status.success());
+        let networks = output.and_then(|output| firewall_profiles_read(&String::from_utf8_lossy(&output.stdout)));
+        *last = Some((Instant::now(), networks));
+        networks
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+/// What the PowerShell line in [`firewall_networks`] printed: `none`, or `rule:` and each rule's profiles ("Any",
+/// "Private, Public", "Domain, Private").
+#[cfg_attr(not(windows), allow(dead_code))]
+fn firewall_profiles_read(printed: &str) -> Option<Option<(bool, bool)>> {
+    let printed = printed.trim();
+    if printed == "none" {
+        return Some(None);
+    }
+    let profiles = printed.strip_prefix("rule:")?;
+    let has = |name: &str| profiles.split([',', ' ']).any(|profile| profile.eq_ignore_ascii_case(name) || profile.eq_ignore_ascii_case("Any"));
+    Some(Some((has("Private"), has("Public"))))
+}
+
+/// The status of the worker running on this machine, asked over its loopback API with its own token (both in its
+/// folder, `home`); None when no worker answers within `timeout`.
+pub fn worker_status(home: &Path, timeout: std::time::Duration) -> Option<serde_json::Value> {
+    let token = std::fs::read_to_string(home.join("token")).ok()?;
+    let port = std::fs::read_to_string(home.join("agent.json")).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).and_then(|file| file["port"].as_u64()).unwrap_or(crate::DEFAULT_PORT as u64);
+    let response = ureq::get(&format!("http://127.0.0.1:{port}/v1/status")).set("Authorization", &format!("Bearer {}", token.trim())).timeout(timeout).call().ok()?;
+    serde_json::from_str(&response.into_string().ok()?).ok()
+}
+
+/// The permission lines in a worker's status; empty when it has none (a worker older than them).
+pub fn status_permissions(status: &serde_json::Value) -> Vec<String> {
+    status["permissions"].as_array().map(|lines| lines.iter().filter_map(|line| line.as_str().map(str::to_string)).collect()).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -679,6 +825,57 @@ mod tests {
         assert!(is_ours(&sudo_rule("herb"), "herb") && is_ours(&polkit_rule("herb"), "herb"));
         assert!(!is_ours("herb ALL=(ALL) NOPASSWD: ALL\n", "herb"), "a rule someone wrote by hand stays");
         assert!(plain_user_name("herb") && plain_user_name("first.last") && !plain_user_name("a b") && !plain_user_name("x'y") && !plain_user_name("-r"));
+    }
+
+    #[test]
+    fn a_linux_worker_names_each_permission_and_what_to_do() {
+        let all = Granted { desktop: true, session: "wayland", gnome_extension: Some(true), admin: true, dialogs: Some(true), firewall: None };
+        assert_eq!(
+            permission_lines("linux", &all),
+            ["Screen and input: on (GNOME Shell, through Master Control's extension)", "Admin rights without a password: on (sudo)", "System password dialogs: on (polkit lets this user through)"]
+        );
+        let none = Granted { desktop: false, gnome_extension: Some(false), admin: false, dialogs: Some(false), ..all.clone() };
+        let lines = permission_lines("linux", &none);
+        assert!(lines[0].starts_with("Screen and input: missing. GNOME Shell hasn't loaded") && lines[0].contains("sign out and in again"), "{lines:?}");
+        assert!(lines[1].starts_with("Admin rights without a password: missing. Press Start") && lines[1].contains("sudo rule"), "{lines:?}");
+        assert!(lines[2].starts_with("System password dialogs: missing. Press Start") && lines[2].contains("polkit rule"), "{lines:?}");
+        let x11 = Granted { desktop: true, session: "x11", gnome_extension: None, dialogs: None, ..all.clone() };
+        assert_eq!(permission_lines("linux", &x11), ["Screen and input: on (x11)", "Admin rights without a password: on (sudo)"], "no polkit, no line");
+        let no_desktop = Granted { desktop: false, session: "none", gnome_extension: None, ..all };
+        assert!(permission_lines("linux", &no_desktop)[0].starts_with("Screen and input: missing. The worker reaches no desktop"));
+    }
+
+    #[test]
+    fn a_windows_worker_names_its_privileges_and_its_firewall_rule() {
+        let all = Granted { desktop: true, session: "windows", admin: true, firewall: Some(Some((true, true))), ..Granted::default() };
+        assert_eq!(permission_lines("windows", &all), ["Highest privileges: on (the task \"Master Control\")", "Firewall rule: on (private and public networks)"]);
+        let private = permission_lines("windows", &Granted { firewall: Some(Some((true, false))), ..all.clone() });
+        assert!(private[1].starts_with("Firewall rule: on (private networks only") && !private[1].contains("missing"), "{private:?}");
+        let none = permission_lines("windows", &Granted { admin: false, firewall: Some(None), ..all.clone() });
+        assert!(none[0].starts_with("Highest privileges: missing.") && none[0].contains("as administrator and press Start"), "{none:?}");
+        assert!(none[1].starts_with("Firewall rule: missing.") && none[1].contains("\"Master Control worker\""), "{none:?}");
+        assert_eq!(permission_lines("windows", &Granted { firewall: None, ..all }).len(), 1, "a rule that couldn't be read isn't reported");
+        assert!(permission_lines("macos", &Granted::default()).is_empty() && permission_lines("freebsd", &Granted::default()).is_empty());
+    }
+
+    #[test]
+    fn the_firewall_rules_networks_are_read_from_their_profile_names() {
+        assert_eq!(firewall_profiles_read("none\r\n"), Some(None));
+        assert_eq!(firewall_profiles_read("rule:Private, Public\r\n"), Some(Some((true, true))));
+        assert_eq!(firewall_profiles_read("rule:Private"), Some(Some((true, false))));
+        assert_eq!(firewall_profiles_read("rule:Any"), Some(Some((true, true))));
+        assert_eq!(firewall_profiles_read("rule:Domain"), Some(Some((false, false))));
+        assert_eq!(firewall_profiles_read("rule:Domain, Private,Public"), Some(Some((true, true))), "two rules of that name");
+        assert_eq!(firewall_profiles_read("Get-NetFirewallRule : not recognised"), None);
+    }
+
+    #[test]
+    fn a_workers_status_gives_its_permission_lines() {
+        let status = serde_json::json!({"permissions": ["Admin rights without a password: on (sudo)", 3]});
+        assert_eq!(status_permissions(&status), ["Admin rights without a password: on (sudo)"]);
+        assert!(status_permissions(&serde_json::json!({"version": "0.1"})).is_empty(), "an older worker has none");
+        let nobody = std::env::temp_dir().join(format!("mc-no-worker-{}", std::process::id()));
+        assert!(worker_status(&nobody, std::time::Duration::from_millis(200)).is_none(), "no token, no worker");
     }
 
     #[test]

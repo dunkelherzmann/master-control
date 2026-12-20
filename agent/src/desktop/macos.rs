@@ -176,9 +176,20 @@ pub fn permission_report() -> Vec<String> {
     permission_lines(granted(), &permissions_holder())
 }
 
+/// Whether Full Disk Access's settings page is to be opened now: the first time it is missing, not at every Start
+/// (`asked`, a mark in the agent's folder, says it was; Cleanup takes it away with the folder).
+fn first_time(asked: &std::path::Path) -> bool {
+    if asked.exists() {
+        return false;
+    }
+    let _ = asked.parent().map(std::fs::create_dir_all);
+    let _ = std::fs::write(asked, b"Master Control opened Full Disk Access's settings page once; Start doesn't open it again.\n");
+    true
+}
+
 /// Asks for every permission still missing: Accessibility and Screen Recording through macOS's own prompts; Full
-/// Disk Access has none, so its settings page opens with the app shown in Finder beside it, to drag into the list.
-/// Returns a line per permission.
+/// Disk Access has none, so the first time it is missing its settings page opens with the app shown in Finder beside
+/// it, to drag into the list. Returns a line per permission.
 pub fn ask_permissions() -> Vec<String> {
     let [input, screen, disk] = granted();
     if !input {
@@ -194,7 +205,7 @@ pub fn ask_permissions() -> Vec<String> {
         unsafe { CGRequestScreenCaptureAccess() };
     }
     let holder = permissions_holder();
-    if !disk {
+    if !disk && first_time(&crate::default_home().join("asked-full-disk-access")) {
         let quiet = std::process::Stdio::null;
         let _ = std::process::Command::new("open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles").stdout(quiet()).stderr(quiet()).status();
         let _ = std::process::Command::new("open").arg("-R").arg(&holder).stdout(quiet()).stderr(quiet()).status();
@@ -1706,6 +1717,17 @@ mod holder_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_disk_access_is_opened_the_first_time_only() {
+        let folder = std::env::temp_dir().join(format!("mc-asked-{}", std::process::id()));
+        let mark = folder.join("home").join("asked-full-disk-access");
+        assert!(first_time(&mark), "never asked: open it");
+        assert!(!first_time(&mark) && !first_time(&mark), "asked before: not again");
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(first_time(&mark), "after Cleanup took the folder away, once more");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn roles_get_the_common_words() {

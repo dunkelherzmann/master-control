@@ -266,6 +266,16 @@ pub fn installed_app(folder: &Path) -> Option<PathBuf> {
     Some(folder.join("Master Control.app").join("Contents").join("MacOS").join("master-control")).filter(|program| program.is_file())
 }
 
+/// The app whose program the agents' server is: the Mac app in `folder`, only when the places are this machine's
+/// own (a test's folder never makes an agent start the installed app).
+fn app_for(places: &Places, folder: &Path) -> Option<PathBuf> {
+    if cfg!(target_os = "macos") && places.system {
+        installed_app(folder)
+    } else {
+        None
+    }
+}
+
 /// Codex's settings without Master Control's table, and with it again at the end when a server is given.
 fn toml_with(text: &str, server: Option<&Server>) -> String {
     let mut kept: Vec<&str> = Vec::new();
@@ -361,8 +371,7 @@ fn ran(program: &Path, args: &[&str]) -> bool {
 /// Gives every agent found here Master Control: on a Mac with the app installed its program as `master mcp`,
 /// otherwise `program mcp`. Returns what it did, line by line.
 pub fn register(places: &Places, program: &Path) -> Vec<String> {
-    let app = if cfg!(target_os = "macos") && places.system { installed_app(Path::new("/Applications")) } else { None };
-    let server = Server::of(program, app.as_deref());
+    let server = Server::of(program, app_for(places, Path::new("/Applications")).as_deref());
     let command_text = server.command.to_string_lossy().into_owned();
     let mut done = Vec::new();
     let mut absent = Vec::new();
@@ -473,6 +482,11 @@ mod tests {
         std::fs::create_dir_all(&inside).unwrap();
         std::fs::write(inside.join("master-control"), b"").unwrap();
         assert_eq!(installed_app(&root), Some(inside.join("master-control")));
+        // Register's choice: the installed app on a Mac's own places, never for a test's folder (places.system off).
+        let mine = Places { home: root.clone(), system: true };
+        let tests = Places { home: root.clone(), system: false };
+        assert_eq!(app_for(&mine, &root), cfg!(target_os = "macos").then(|| inside.join("master-control")));
+        assert_eq!(app_for(&tests, &root), None, "a test's places never pick the installed app");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

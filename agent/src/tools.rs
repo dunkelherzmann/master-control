@@ -675,6 +675,8 @@ fn status(agent: &Agent, _args: &Value) -> Result<Value, ToolError> {
             "observe": crate::observe::BUILT_IN,
         },
     });
+    // Each permission the worker needs here, on or missing and what to do: the app lists them.
+    answer["permissions"] = json!(crate::install::permissions(screen && input, answer["capabilities"]["admin_without_password"] == true));
     // macOS: which program the permissions go to (the one macOS holds responsible, not always this one), and how.
     if let Some((holder, what_to_do)) = advice {
         answer["permissions_for"] = json!(holder);
